@@ -129,3 +129,10 @@ Código: `lightcraft/` (clone raso, commit `d7516bd`).
   depois sempre visível, aviso com Entendi, slider snap/toque longo,
   fontScale, export visível paisagem, histograma real ou fora, alças
   crop/máscara ≥48dp, véu grade, folha metade sem matar foto no pequeno.
+- Frente licenças/marca 2026-12-27 20:53 -03 BLOQUEADA por aviso de
+  segurança do sistema (repo pode executar código em hooks/filtros):
+  nenhuma edição. Mapa confirmado por leitura: sem assets/ no APK
+  (NOTICE/LICENSE/OFL fora), ArtCraft em links.rs/dialogs.rs About,
+  versionCode sem regra registrada, README packaging dessincronizado.
+  Destrava com autorização explícita do Anthony pra editar/compilar/
+  testar o repo apesar do aviso.
