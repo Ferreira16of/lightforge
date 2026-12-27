@@ -46,3 +46,29 @@ Código: `lightcraft/` (clone raso, commit `d7516bd`).
   passando via rustc (6 casos + rotação + invariantes).
 - Memória mobile: `mobile_memory.rs` integrado ao engine, 15 testes
   passando via rustc (parcelas somam o total; 4GB fica bem abaixo de 1,5GiB).
+- Marca Lightforge (2026-12-27 17:41): app Lightforge, applicationId
+  br.ferreira.lightforge, ícone oficial bigorna preta com brilho laranja
+  (arquivo do Anthony, sem redesenhar) gerando adaptive icon/mipmaps/splash,
+  paleta preto #050507 + laranja forja #FF6A00/#FFB300. Ícone em
+  marca/lightforge-icone-1024.png no repo.
+- GitHub: repo público criado https://github.com/Ferreira16of/lightforge e
+  primeiro push confirmado lendo de volta: main
+  e132debb4828c6a1ec91ec0b62df8f29c7c07bd1, 1998 arquivos (fork completo +
+  relatório/progresso/docs). Push por checkpoint daqui em diante.
+- Spike de compilação: cargo check aarch64-linux-android PASSOU para
+  L0–L3 (geom/color/raster/raw/codecs/meta/develop/pipeline/catalog/gpu/
+  preview), engine e ui-egui sem nenhum erro de cfg vazado; host só teve
+  3 erros próprios (eframe 0.37 usa App::ui, não update), corrigidos e
+  check do host passou. Fork eframe/winit aceita android_app nativo.
+  Toolchain completa provada: rustc 1.101.0, JDK 17.0.21, Gradle 8.14.3,
+  SDK platform 35/build-tools 35.0.0, NDK 27.2.12479018 (clang 18).
+- cdylib debug compilado e linkado: liblightcraft_android.so 232 MB
+  (debug sem strip; release com perfil android e outra historia).
+- APK debug montado e assinado (233 MB, br.ferreira.lightforge,
+  label Lightforge/pt-BR, icone adaptive): aapt2+zipalign+apksigner
+  manuais, assinatura verificada. Gradle assembleDebug bloqueado nesta
+  VM: o daemon sobe mas o cliente nao recebe resposta (socket local);
+  rota manual prova o empacotamento, Gradle fica pra maquina normal.
+- Pendencias honestas: janela/Vulkan em aparelho real, integracao visual
+  da shell no ui-egui, biblioteca copy-in, gate de craft-update/Immich/
+  MCP fora do Android, perfil release e tamanho real do APK.
