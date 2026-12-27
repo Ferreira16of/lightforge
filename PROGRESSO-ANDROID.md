@@ -72,3 +72,17 @@ Código: `lightcraft/` (clone raso, commit `d7516bd`).
 - Pendencias honestas: janela/Vulkan em aparelho real, integracao visual
   da shell no ui-egui, biblioteca copy-in, gate de craft-update/Immich/
   MCP fora do Android, perfil release e tamanho real do APK.
+- Decisão Anthony 2026-12-27 19:28 -03: "Faz tudo só tira o modo guiado".
+  SEM Modo Guiado/missões (veto explícito). Fora da v1 Android por
+  feature-gate (sem apagar upstream): SAM 3, reconhecimento facial pesado,
+  Immich, MCP/CLI/servidor de controle, fontes pesadas 17 idiomas (pt-BR
+  primeiro), export PSD/JPEG XL, mapa, impressão completa, pasta vigiada,
+  importar por caminho como caminho principal, updater próprio, página MCP
+  no onboarding. Hover/clique direito/atalho nunca como caminho principal.
+  Adicionar por prioridade: 1) presets por problema pt-BR + explicação +
+  "o que isso faz?"/glossário; 2) antes/depois com dedo, culling swipe com
+  desfazer, export Instagram/Stories/WhatsApp; 3) compartilhar seguro sem
+  GPS/série, fila de export retomável, backup biblioteca arquivo único;
+  4) módulo Fotolivro e sync PC sem nuvem obrigatória; 5) câmera manual DNG
+  e máscara IA leve. Marca d'água embutida no preset; atalho compartilhar
+  da galeria pro Lightforge.
