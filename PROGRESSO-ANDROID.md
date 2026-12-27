@@ -94,3 +94,10 @@ Código: `lightcraft/` (clone raso, commit `d7516bd`).
   6 testes engine escritos não executados e cargo check aarch64 NÃO
   concluído por contenção de lock entre frentes — pendente fila andar.
   Nada provado em aparelho real. preview_max_px por classe não ligado.
+- Biblioteca copy-in 2026-12-27 ~20:43 -03: núcleo entregue (biblioteca.rs,
+  ponte_android.rs, fila_backup.rs, Java/manifest share+picker), 24/24
+  testes host + javac + aapt2; ponte JNI sem prova de compilação Android
+  porque cargo check aarch64 falhou antes no ui-egui (8 erros:
+  mobile_shell.rs Painter/&Painter, panels/presets.rs borrow last.id) —
+  frentes shell/presets acionadas pra corrigir e rerodar. Picker/share/
+  MediaStore não provados em aparelho real.
