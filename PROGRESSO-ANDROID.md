@@ -86,3 +86,11 @@ Código: `lightcraft/` (clone raso, commit `d7516bd`).
   4) módulo Fotolivro e sync PC sem nuvem obrigatória; 5) câmera manual DNG
   e máscara IA leve. Marca d'água embutida no preset; atalho compartilhar
   da galeria pro Lightforge.
+- Frente memória ligada 2026-12-27 20:20 -03: host lê ActivityManager via
+  JNI (memory class/large/lowRam/totalMem; sem largeHeap manda a classe
+  normal), engine usa orcamento_mobile no Android (desconhecido 192MiB,
+  nunca 1,5GiB), parcelas somam o envelope (fraco ~358MiB, médio ~537MiB,
+  forte teto 1280MiB), override manual vence. Testes rustc 17/17 + 4/4;
+  6 testes engine escritos não executados e cargo check aarch64 NÃO
+  concluído por contenção de lock entre frentes — pendente fila andar.
+  Nada provado em aparelho real. preview_max_px por classe não ligado.
