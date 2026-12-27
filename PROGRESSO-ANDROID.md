@@ -101,3 +101,8 @@ Código: `lightcraft/` (clone raso, commit `d7516bd`).
   mobile_shell.rs Painter/&Painter, panels/presets.rs borrow last.id) —
   frentes shell/presets acionadas pra corrigir e rerodar. Picker/share/
   MediaStore não provados em aparelho real.
+- Anthony 2026-12-27 20:51 -03: mais frentes de revisão em paralelo
+  (visual/UX, código/JNI, conteúdo pt-BR, performance/tamanho, qualidade/
+  release), só relatório. Barra: nada pronto sem verificação real.
+  Missão produção: corrigir 8 erros ui-egui, recompilar, fechar
+  biblioteca/memória/release medido/prints, push por checkpoint.
