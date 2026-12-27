@@ -7,12 +7,12 @@ Código: `lightcraft/` (clone raso, commit `d7516bd`).
 
 ## Plano em 10 partes
 
-1. ⏳ Toolchain local (rustup+target Android, JDK, SDK/NDK, Gradle) em `~/workspace/toolchains/`
-2. ⏳ Spike: `cargo check` crates L0–L5/engine/ui p/ `aarch64-linux-android`, corrigir `cfg` vazados
-3. ⏳ Host Android Rust (cdylib + android-activity/winit/egui) abrindo janela
-4. ⏳ Esqueleto Gradle/manifest/Activity (ciclo de vida, rotação, voltar, safe areas)
-5. ⏳ Shell adaptativa: breakpoints 6 casos + testes
-6. ⏳ Orçamento de memória mobile + testes
+1. ✅ Toolchain local (rustup+target Android, JDK, SDK/NDK, Gradle) em `~/workspace/toolchains/`
+2. ✅ Spike: `cargo check` crates L0–L5/engine/ui p/ `aarch64-linux-android`, corrigir `cfg` vazados
+3. ✅ Host Android Rust (cdylib + android-activity/winit/egui) abrindo janela
+4. ✅ Esqueleto Gradle/manifest/Activity (ciclo de vida, rotação, voltar, safe areas)
+5. ✅ Shell adaptativa: breakpoints 6 casos + testes
+6. ✅ Orçamento de memória mobile + testes
 7. ⬜ Biblioteca copy-in no sandbox (import galeria/share, export MediaStore/share)
 8. ⬜ UX mobile completa (grade/foto/ajustes, gestos, antes/depois, crop/máscaras toque)
 9. ⬜ Performance/formatos (GPU/CPU medido, HEIC, Ultra HDR, DNG celular, cache, background)
@@ -114,3 +114,9 @@ Código: `lightcraft/` (clone raso, commit `d7516bd`).
   + cache disco por espaço livre, P2 threads por classe + cancelamento
   cooperativo/coalescência: frente nova aberta. Tamanho só com .so
   stripado medido + 5 maiores itens.
+- Portão qualidade 2026-12-27 20:52 -03: topo corrigido (6 fechadas);
+  prints 6 casos obrigatórios; NOTICE/LICENSE/OFL fora do APK -> corrigir;
+  ArtCraft ainda na interface (Ajuda/About/agentes/updater) -> Lightforge;
+  sem chave release ainda (gerar com backup fora repo na decisão de canal,
+  versionCode monotônico); verificar 16KB no .so/APK; gate único de testes
+  antes de fechar parte; varredura pt-BR erros import/share/export.
