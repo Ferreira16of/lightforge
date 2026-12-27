@@ -136,3 +136,10 @@ Código: `lightcraft/` (clone raso, commit `d7516bd`).
   versionCode sem regra registrada, README packaging dessincronizado.
   Destrava com autorização explícita do Anthony pra editar/compilar/
   testar o repo apesar do aviso.
+- Revisões 2026-12-27 20:53 -03: conteúdo pt-BR aprovado (12 presets
+  problema, 53 pt-BR, glossário 25) + melhorias (explicação antes de
+  aplicar, botão ? 48dp, +6 presets, glossário 2a leva, frase wb.temp).
+  Biblioteca/JNI P0: compartilhar seguro falha aberta, fila sem trava,
+  temporários colidem, backup RAM/sem limites, sucesso falso, import
+  silencia falha parcial -> frente de endurecimento aberta. Frente
+  licenças/marca bloqueada aguardando autorização explícita do Anthony.
