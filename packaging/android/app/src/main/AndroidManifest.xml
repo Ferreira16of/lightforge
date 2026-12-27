@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Permissoes minimas da v1: nenhuma para photo picker e camera do
+         sistema. INTERNET entra so quando modelos/mapas/Immich forem
+         ligados; nada de acesso amplo a arquivos. -->
+
+    <uses-feature
+        android:name="android.hardware.vulkan.version"
+        android:version="0x400000"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.touchscreen"
+        android:required="false" />
+
+    <application
+        android:label="@string/app_name"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:theme="@style/Theme.Lightforge"
+        android:allowBackup="false"
+        android:supportsRtl="true">
+        <!-- NativeActivity: o ciclo de vida (surface nasce/morre, pause/
+             resume, rotacao) chega ao Rust via android-activity/winit.
+             configChanges de orientacao/tamanho: a shell adaptativa
+             recalcula o layout sem recriar a Activity nem perder a edicao;
+             janela dividida e redimensionamento idem. -->
+        <activity
+            android:name="android.app.NativeActivity"
+            android:exported="true"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|density|uiMode"
+            android:resizeableActivity="true"
+            android:windowSoftInputMode="adjustResize">
+            <meta-data
+                android:name="android.app.lib_name"
+                android:value="lightcraft_android" />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

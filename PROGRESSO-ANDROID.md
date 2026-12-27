@@ -1,0 +1,48 @@
+# LightCraft Android — progresso de produção
+
+Início: 2026-12-27 17:21 -03 (Anthony: "COMECE A PRODUÇÃOOO", otimizado para
+celular pequeno/grande e tablet, retrato e paisagem). Sem push, sem publicar,
+sem gastar dinheiro, sem criar conta. Relatório base: `RELATORIO-LIGHTCRAFT-ANDROID.md`.
+Código: `lightcraft/` (clone raso, commit `d7516bd`).
+
+## Plano em 10 partes
+
+1. ⏳ Toolchain local (rustup+target Android, JDK, SDK/NDK, Gradle) em `~/workspace/toolchains/`
+2. ⏳ Spike: `cargo check` crates L0–L5/engine/ui p/ `aarch64-linux-android`, corrigir `cfg` vazados
+3. ⏳ Host Android Rust (cdylib + android-activity/winit/egui) abrindo janela
+4. ⏳ Esqueleto Gradle/manifest/Activity (ciclo de vida, rotação, voltar, safe areas)
+5. ⏳ Shell adaptativa: breakpoints 6 casos + testes
+6. ⏳ Orçamento de memória mobile + testes
+7. ⬜ Biblioteca copy-in no sandbox (import galeria/share, export MediaStore/share)
+8. ⬜ UX mobile completa (grade/foto/ajustes, gestos, antes/depois, crop/máscaras toque)
+9. ⬜ Performance/formatos (GPU/CPU medido, HEIC, Ultra HDR, DNG celular, cache, background)
+10. ⬜ Release (identidade própria, assinatura com backup, AAB arm64, 16 KB, data-safety)
+
+## Registro
+
+- 2026-12-27: frentes paralelas abertas — shell adaptativa (`mobile_layout.rs`)
+  e memória mobile (`mobile_memory.rs`) como módulos puros testáveis;
+  instalação de toolchain rodando em `logs/toolchains.log`.
+  Ambiente: 4 cores, RAM 7,8 GiB (apertada — builds com poucos jobs), disco 119 G livres.
+- Requisito pt-BR por padrão (2026-12-27 17:30): host chama
+  `set_default_language(Locale::PtBr)` antes do estado da UI; instalação
+  limpa abre em pt-BR, escolha do usuário persiste. Prova parcial:
+  `apps/lightcraft-android/src/locale.rs`, 3 testes passando via rustc.
+  Strings do host em pt-BR e `values-pt-rBR` no esqueleto Android.
+- GitHub (2026-12-27 17:38): token da API personalizada provado lendo
+  `/user` (Ferreira16of) e `kids-channel`; `lightcraft-android` ainda não
+  existe. Criação/push segurados até a escolha da marca própria (17:39),
+  que cobre nome do app/repo, ícone, applicationId e splash. Preparado:
+  remote `upstream` = storytold/lightcraft, README-ANDROID.md em pt-BR,
+  relatório/progresso copiados pro repo, .gitignore sem toolchain/target/
+  build/keystore/segredo/modelo, `ferramentas/publicar_github.py` adaptado.
+- Toolchain: rustc/cargo 1.101.0 + target aarch64-linux-android, JDK Temurin
+  17.0.21, Gradle 8.14.3, platform-tools/adb, platform android-35 e
+  build-tools 35.0.0 instalados em ~/workspace/toolchains. sdkmanager falhou
+  no proxy (Java não parseia o userinfo); SDK instalado por zips oficiais
+  via curl. NDK r27c baixando (retomável). /tmp tem só 512M: downloads vão
+  pra ~/workspace/toolchains/downloads.
+- Shell adaptativa: `mobile_layout.rs` integrado ao ui-egui, 17 testes
+  passando via rustc (6 casos + rotação + invariantes).
+- Memória mobile: `mobile_memory.rs` integrado ao engine, 15 testes
+  passando via rustc (parcelas somam o total; 4GB fica bem abaixo de 1,5GiB).

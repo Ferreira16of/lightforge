@@ -1,0 +1,51 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'br.ferreira.lightforge'
+    compileSdk 35
+    // NDK usado para compilar o cdylib Rust (ver build-apk.sh); fixado para
+    // build reproduzivel na toolchain local em ~/workspace/toolchains.
+    ndkVersion '27.2.12479018'
+
+    defaultConfig {
+        // applicationId provisorio pessoal; identidade propria definitiva
+        // antes de qualquer publicacao (marca ArtCraft nao e open source).
+        applicationId 'br.ferreira.lightforge'
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName '0.24.0-lightforge.1'
+        ndk {
+            // arm64 primeiro; split por ABI e obrigatorio (universal passa de 250 MB).
+            abiFilters 'arm64-v8a'
+        }
+    }
+
+    buildTypes {
+        debug {
+            // APK de desenvolvimento: sem minificacao, depuravel.
+            minifyEnabled false
+        }
+        release {
+            minifyEnabled false
+            // Assinatura de release entra na fase de release, com backup da
+            // chave; trocar a chave depois obriga desinstalar e perder a
+            // biblioteca local.
+        }
+    }
+
+    packaging {
+        jniLibs {
+            // .so extraida no disco: o NativeActivity carrega por nome e o
+            // alinhamento de pagina de 16 KB e garantido no link Rust.
+            useLegacyPackaging true
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}

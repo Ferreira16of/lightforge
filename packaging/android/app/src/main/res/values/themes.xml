@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Lightforge" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@drawable/splash</item>
+        <item name="android:statusBarColor">@color/lightforge_carvao</item>
+        <item name="android:navigationBarColor">@color/lightforge_carvao</item>
+        <item name="android:colorAccent">@color/lightforge_brasa</item>
+    </style>
+</resources>

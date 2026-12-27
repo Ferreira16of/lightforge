@@ -1,0 +1,43 @@
+*~
+plan/
+/target
+/target-*/
+/dist
+/corpus
+/log
+.DS_Store
+.claude/
+/craft-fonts
+# nix build / nix develop
+/result
+/result-*
+# model weights are never committed (SAM 3: docs/ai-masks.md)
+*.safetensors
+*.safetensors.part
+
+# Python tools import their public operator family.
+__pycache__/
+
+# Checked out inside the workspace by the shared nightly workflows (craft-common-actions).
+/.nightly-tools
+/.nightly-input
+/craft-i18n
+
+# Android: .so copiada pelo build-apk.sh e saidas do Gradle
+/packaging/android/app/src/main/jniLibs/
+/packaging/android/app/build/
+/packaging/android/.gradle/
+/packaging/android/build/
+
+# Segredos e assinatura: nunca no repo
+*.jks
+*.keystore
+keystore.properties
+local.properties
+.env
+.env.*
+# Modelos de IA e caches locais
+*.onnx
+*.safetensors
+.gradle/
+**/build/

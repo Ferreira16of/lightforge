@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Paleta Lightforge derivada do icone oficial: preto + laranja forja. -->
+    <color name="ic_launcher_background">#050507</color>
+    <color name="lightforge_preto">#050507</color>
+    <color name="lightforge_carvao">#17130E</color>
+    <color name="lightforge_brasa">#FF6A00</color>
+    <color name="lightforge_luz">#FFB300</color>
+    <color name="lightforge_aco">#E8E0D4</color>
+</resources>
