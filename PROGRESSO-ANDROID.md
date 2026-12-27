@@ -120,3 +120,12 @@ Código: `lightcraft/` (clone raso, commit `d7516bd`).
   sem chave release ainda (gerar com backup fora repo na decisão de canal,
   versionCode monotônico); verificar 16KB no .so/APK; gate único de testes
   antes de fechar parte; varredura pt-BR erros import/share/export.
+- CORREÇÃO Anthony 2026-12-27 20:53 -03: front o mais próximo possível
+  do LightCraft original (painéis, ordem, controles, nomes, visual), só
+  responsivo/adaptativo. Nada de shell redesenhada do zero, tela demo,
+  foto procedural, histograma falso ou ferramenta enfeite. Shell mobile =
+  rearranjo responsivo da UI original; mobile_shell.rs reavaliado
+  (só layout/toque/safe-area). Revisão visual: safe area real, antes/
+  depois sempre visível, aviso com Entendi, slider snap/toque longo,
+  fontScale, export visível paisagem, histograma real ou fora, alças
+  crop/máscara ≥48dp, véu grade, folha metade sem matar foto no pequeno.
