@@ -106,3 +106,11 @@ Código: `lightcraft/` (clone raso, commit `d7516bd`).
   release), só relatório. Barra: nada pronto sem verificação real.
   Missão produção: corrigir 8 erros ui-egui, recompilar, fechar
   biblioteca/memória/release medido/prints, push por checkpoint.
+- Revisão performance 2026-12-27 20:52 -03: P0 corte desktop NÃO existia
+  no grafo (jxl/avif/psd/heif/agents/control/pdf compilando). Gates
+  mandados pra frente release antes de medir APK: cfg android em
+  ui-egui/engine, codecs só parallel, psd/faces/geocode/pdf/slideshow/
+  cameras optional fora v1, fonte CJK fora. P1 preview_max_px por classe
+  + cache disco por espaço livre, P2 threads por classe + cancelamento
+  cooperativo/coalescência: frente nova aberta. Tamanho só com .so
+  stripado medido + 5 maiores itens.
