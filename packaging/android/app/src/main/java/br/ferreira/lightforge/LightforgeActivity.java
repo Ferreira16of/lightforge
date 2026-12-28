@@ -138,6 +138,13 @@ public class LightforgeActivity extends NativeActivity {
     // a rede de segurança não pode sumir junto.
     private boolean modalAberto;
     private boolean modalConhecido;
+    // UMA fileira só (S8 v10: Java + egui desalinhados = duas fileiras
+    // Importar/Câmera sobrepostas). A desenhada (egui) é a única no uso
+    // normal: a Java nasce escondida e só aparece como reserva se o
+    // egui nunca desenhar (sem aviso de vivo em 8s). Em qualquer altura
+    // ou modal, nunca as duas visíveis ao mesmo tempo.
+    private boolean eguiVivo;
+    private boolean reservaLiberada;
     private String resultadoPendente;
 
     // ---- Rust -> Java (chamados via JNI pela ponte) ----
@@ -161,17 +168,33 @@ public class LightforgeActivity extends NativeActivity {
         });
     }
 
+    /** Rust avisa quando a UI desenhada apareceu: reserva Java some de vez. */
+    public void definirEguiVivo() {
+        runOnUiThread(() -> {
+            if (!eguiVivo) {
+                eguiVivo = true;
+                Log.i("Lightforge", "egui vivo: dock desenhado é o único, reserva Java fora");
+            }
+            aplicarVisibilidadeDock();
+        });
+    }
+
+    private boolean dockReservaVisivel() {
+        return reservaLiberada && !eguiVivo && !modalAberto;
+    }
+
     private void aplicarVisibilidadeDock() {
+        boolean visivel = dockReservaVisivel();
         if (barraSegurancaLayout != null) {
-            barraSegurancaLayout.setVisibility(modalAberto ? View.GONE : View.VISIBLE);
+            barraSegurancaLayout.setVisibility(visivel ? View.VISIBLE : View.GONE);
         }
         for (Button botao : new Button[]{botaoImportar, botaoCamera}) {
             if (botao != null) {
-                botao.setEnabled(!modalAberto);
-                botao.setClickable(!modalAberto);
+                botao.setEnabled(visivel);
+                botao.setClickable(visivel);
             }
         }
-        if (!modalAberto) {
+        if (visivel) {
             atualizarBotaoImportar();
         }
     }
@@ -509,18 +532,20 @@ public class LightforgeActivity extends NativeActivity {
             if (!modalConhecido) {
                 File marcador = new File(getFilesDir(), "biblioteca/tour-visto.txt");
                 modalAberto = !marcador.isFile();
-                if (modalAberto) {
-                    // Prazo da rede de segurança: se o egui nunca
-                    // desenhar/avisar, o dock volta sozinho.
-                    barra.postDelayed(() -> {
-                        if (!modalConhecido && modalAberto) {
-                            modalAberto = false;
-                            Log.w("Lightforge", "sem aviso do modal em 8s: dock de volta");
-                            aplicarVisibilidadeDock();
-                        }
-                    }, 8000);
-                }
             }
+            // Reserva Java: só entra se o egui não desenhar em 8s.
+            // No uso normal o aviso de vivo chega no primeiro quadro e
+            // esta fileira nunca aparece — uma só, a desenhada.
+            barra.postDelayed(() -> {
+                if (!eguiVivo && !reservaLiberada) {
+                    reservaLiberada = true;
+                    if (!modalConhecido) {
+                        modalAberto = false;
+                    }
+                    Log.w("Lightforge", "egui sem desenhar em 8s: reserva Java visível");
+                    aplicarVisibilidadeDock();
+                }
+            }, 8000);
             aplicarGeometriaDock();
             aplicarVisibilidadeDock();
             Log.i("Lightforge", "dock de ações montado (janela própria não-modal)");

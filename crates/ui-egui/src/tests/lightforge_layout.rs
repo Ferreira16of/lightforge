@@ -105,6 +105,13 @@ fn biblioteca_vazia_mobile_dock_encaixado_e_pt_br() {
         // Sem duplicação: um único Importar fotos tocável na tela.
         let importares = h.app.widgets.iter().filter(|(id, _)| id == "dock:import" || id == "button:emptyImportPhotos").count();
         assert_eq!(importares, 1, "{nome}: Importar duplicado");
+        // UMA fileira só (S8 v10): um Câmera tocável e cada rótulo
+        // pintado uma única vez — a reserva Java não desenha no egui.
+        let cameras = h.app.widgets.iter().filter(|(id, _)| id == "dock:camera").count();
+        assert_eq!(cameras, 1, "{nome}: Câmera duplicada");
+        for rotulo in ["Importar fotos", "Câmera manual"] {
+            assert_eq!(textos.lines().filter(|l| *l == rotulo).count(), 1, "{nome}: {rotulo} pintado mais de uma vez");
+        }
     }
 }
 

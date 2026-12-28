@@ -283,10 +283,9 @@ pub(crate) fn show_bottom(app: &mut LightcraftApp, ui: &mut egui::Ui) {
 /// forja) e "Câmera manual" (secundário, placa quente), encaixado de
 /// borda a borda logo acima da navegação inferior — parte do desenho,
 /// com a altura reservada pela shell (`mobile_shell::action_dock_height`),
-/// nunca um remendo flutuante sobre o conteúdo. A barra Java de
-/// segurança do Android cobre exatamente este retângulo com as mesmas
-/// cores e tamanhos: se o egui desenhar, os dois coincidem; se o egui
-/// ficar preto, a barra Java continua visível e tocável no mesmo lugar.
+/// nunca um remendo flutuante sobre o conteúdo. É a ÚNICA fileira
+/// Importar/Câmera: a reserva Java do Android só aparece se o egui
+/// nunca desenhar — sobrepor as duas desalinhava no S8 (v10).
 /// Importar roda o comando original (`file.addPhotos`, que no Android
 /// abre o photo picker pelo gancho do host); Câmera chama o gancho do
 /// host e, sem host (janela estreita no desktop), diz onde ela mora.

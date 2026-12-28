@@ -699,6 +699,8 @@ impl eframe::App for LightforgeApp {
         // silenciosa nunca mais.
         if !self.ui_apareceu && !self.app.widgets.is_empty() {
             self.ui_apareceu = true;
+            // Dock desenhado é o único: reserva Java fora (S8 v10).
+            crate::ponte_android::definir_egui_vivo();
             log::info!(
                 "Tela principal desenhada ({} elementos) apos {:?}.",
                 self.app.widgets.len(),
@@ -744,8 +746,8 @@ impl eframe::App for LightforgeApp {
         }
         // Importar fotos + Câmera manual moram no dock de ações da
         // shell egui (altura reservada acima da navegação inferior,
-        // `show_action_dock`), coberto exatamente pela barra Java de
-        // segurança. Os botões flutuantes que viviam aqui duplicavam o
+        // `show_action_dock`) — fileira única; a reserva Java só entra
+        // se o egui nunca desenhar. Os botões flutuantes duplicavam o
         // dock e liam como remendo sobre a tela (v8, reprovado no A32).
         // Cartao da biblioteca sobre o app: ultima foto importada com
         // salvar/compartilhar (48dp) e as mensagens recentes, com botao

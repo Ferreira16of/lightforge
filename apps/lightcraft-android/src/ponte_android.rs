@@ -491,6 +491,33 @@ pub fn definir_modal_aberto(aberto: bool) {
     }
 }
 
+/// UI desenhada apareceu: a fileira Java de reserva sai de cena de
+/// vez — Importar/Câmera visíveis são só os do dock egui, nunca duas
+/// fileiras sobrepostas (S8 v10). Falha aqui é só log.
+pub fn definir_egui_vivo() {
+    let resultado = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let Some((vm, activity)) = jni_atual() else { return };
+        let chamada = vm.attach_current_thread(|env| {
+            let leitura = env.call_method(
+                activity.as_obj(),
+                jni_str!("definirEguiVivo"),
+                jni_sig!("()V"),
+                &[],
+            );
+            if leitura.is_err() {
+                env.exception_clear();
+            }
+            leitura.map(|_| ())
+        });
+        if let Err(erro) = chamada {
+            log::error!("definirEguiVivo falhou: {erro}");
+        }
+    }));
+    if resultado.is_err() {
+        log::error!("Panic capturado avisando egui vivo à reserva Java.");
+    }
+}
+
 /// Botão "Câmera manual": abre a CameraManualActivity (Camera2/DNG).
 /// A permissão CAMERA é pedida lá dentro, só ao abrir; negada volta como
 /// mensagem pt-BR pelo callback, nunca crash.
