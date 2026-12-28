@@ -174,3 +174,10 @@ Código: `lightcraft/` (clone raso, commit `d7516bd`).
   manifesto por conteúdo. Câmera DNG viável frente própria; máscara IA
   leve só com licença/runtime/medição. Doc em docs/lightforge-export-
   fotolivro-sync-camera.md.
+- Performance P1/P2 fechada 2026-12-27 23:20 -03: preview por classe
+  1600/2048/2560, caches disco teto por espaço livre/classe (piso 2GiB
+  fora no mobile, denoise no teto), threads por classe 1/1-2/2-4/3
+  incl rayon, cancelamento cooperativo + coalescência. Testes 34/34
+  (6 memory + novos), mobile_memory 18/18. Bloqueio: check ui-egui sem
+  verde (7 erros mobile_shell.rs de outra frente + fila lock 41min).
+  Develop não preemptível; nada provado em aparelho.
