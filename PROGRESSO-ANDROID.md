@@ -149,3 +149,7 @@ Código: `lightcraft/` (clone raso, commit `d7516bd`).
   falso, import boas+falhas, P1 completo. Testes host 32/32, javac ok.
   Check aarch64 da ponte NÃO rodou (fila de builds) — próximo passo.
   RAW/HEIC/AVIF sem decode na rota recusam acionável (fail-closed).
+- Autorização Anthony 2026-12-27 21:35 -03: "Autorizo editar e compilar
+  o repo". Frente licenças/marca destravada e reaberta: NOTICE/LICENSE/
+  OFL no APK, ArtCraft fora da interface, versionCode monotônico,
+  README packaging sincronizado.
