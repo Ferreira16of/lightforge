@@ -158,3 +158,11 @@ Código: `lightcraft/` (clone raso, commit `d7516bd`).
   instalável utilizável + relatório honesto do que só aparelho prova.
   Sem inventar pronto; bloqueio exato registrado e segue nas outras
   frentes. Sem Modo Guiado, sem segredo, sem chave release sem backup.
+- Licenças/marca fechada em código 2026-12-27 21:49 -03: tarefa Gradle
+  copiarLicencas gera assets/licenses das fontes canônicas (falha alto
+  se sumir), Sobre Android pt-BR com crédito, ArtCraft fora da interface
+  Android via cfg (links/menu/topbar/About/agentes/updater), versionCode
+  monotônico registrado (atual 1, próximo entregue 2), README packaging
+  sincronizado, pt-BR erros varrido. NÃO provado: Gradle daemon morre na
+  VM (até projeto vazio) e cargo check travou no lock — falta rodar
+  copiarLicencas + check host/Android quando fila aliviar.
