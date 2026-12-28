@@ -188,3 +188,11 @@ Código: `lightcraft/` (clone raso, commit `d7516bd`).
   borrow presets.rs corrigido. Teste engine 1/1; ui-egui segue com 7
   erros mobile_shell.rs (outra frente); testes glossário sem prova de
   execução (OOM/swap na VM). Sem prova visual ainda.
+- Shell UI original responsiva fechada 2026-12-28 01:46 -03: demo
+  descartada, adaptador fino sobre ui-egui original, docking folha
+  inferior/lateral, barra inferior rotulada, safe area/fontScale reais,
+  antes/depois visível, aviso Entendi, histograma real. Checks: ui-egui
+  exemplo, aarch64 ui+host, lib+tests typecheck PASSARAM. 6 prints em
+  prints-rodada2/ conferidos e corrigidos. Faltas: toque/Vulkan/aparelho,
+  testes unitários OOM, culling swipe, alças crop/máscara, catálogo
+  copy-in ainda não alimenta a grade.
