@@ -245,3 +245,13 @@ Código: `lightcraft/` (clone raso, commit `d7516bd`).
 - Fechamento rodada 3: 4/4 frentes. APK 28,61MB, câmera DNG+máscara
   leve em código, testes glossário executados, culling+catálogo.
   Restam aparelho real, chave release/canal (Anthony), gates produto.
+- Rebuild final rodada 3 2026-12-28 04:51 -03: .so release perfil
+  android recompilada com culling swipe, catálogo na grade, câmera DNG
+  e máscara leve (build 12m09s, jobs=1, EXIT=0; .so 69.617.232 bytes).
+  APK deflated via montar-apk-manual.sh: 28.658.443 bytes (28,66MB,
+  meta 35-60 com folga), dex 43.840 + 6 licenças dentro, assinatura
+  v2/v3 verificada, zipalign -P 16 OK, LOAD align 0x4000 (16KB).
+  SHA256 cbb4d771ebd816bc0c54e3ea1900cca2d7f62ec9899246d47be4a974d6fa85f4.
+  APK: packaging/android/app/build/manual-release/
+  lightforge-release-debugsigned.apk (assinado debug, NÃO testado em
+  aparelho; instalação/toque/Vulkan/câmera só aparelho real prova).
