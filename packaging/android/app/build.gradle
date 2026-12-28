@@ -71,9 +71,10 @@ android {
         // infinito no Galaxy A32: extrair .so deflated de 85 MB);
         // 4 = volta ao empacotamento do primeiro (deflated/extract=true),
         // instalou no A32 mas toque morto no Bem-vindo; 5 = correcao do
-        // toque/barra Java + tour Lightforge. Proximo = 6.
-        versionCode 5
-        versionName '0.24.0-lightforge.5'
+        // toque/barra Java + tour Lightforge; 6 = panic=abort (.so 85->~70MB,
+        // update por cima travava "instalando" no A32). Proximo = 7.
+        versionCode 6
+        versionName '0.24.0-lightforge.6'
         ndk {
             // arm64 primeiro; split por ABI e obrigatorio (universal passa de 250 MB).
             abiFilters 'arm64-v8a'

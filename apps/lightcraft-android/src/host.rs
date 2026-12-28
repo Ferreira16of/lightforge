@@ -98,13 +98,21 @@ fn instalar_log(dir: Option<&std::path::Path>) {
 /// Também entra no log, se ele estiver aberto.
 fn registrar_queda(texto: &str) {
     if let Some(caminho) = CRASH_CAMINHO.get() {
-        let _ = std::fs::write(caminho, texto);
+        // flush+sync: com panic=abort o processo morre logo apos o hook;
+        // sem sync o relato da queda pode nao chegar ao disco.
+        if let Ok(mut arquivo) = std::fs::File::create(caminho) {
+            use std::io::Write as _;
+            let _ = arquivo.write_all(texto.as_bytes());
+            let _ = arquivo.flush();
+            let _ = arquivo.sync_all();
+        }
     }
     if let Some(arquivo) = LOG_ARQUIVO.get()
         && let Ok(mut arquivo) = arquivo.lock()
     {
         let _ = writeln!(arquivo, "QUEDA: {texto}");
         let _ = arquivo.flush();
+        let _ = arquivo.sync_all();
     }
 }
 

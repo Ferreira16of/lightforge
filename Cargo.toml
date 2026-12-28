@@ -309,13 +309,15 @@ miniz_oxide = { opt-level = 3 }
 # Android (packaging/android): LTO fat, strip, opt "s" no geral e opt 3 nas
 # crates por-pixel. Tamanho de APK e memoria mandam no celular; o custo de
 # opt "s" nas crates quentes ja foi medido.
-# panic = "unwind" (NAO abort, ao contrario do perfil web): com abort,
-# qualquer panic — inclusive numa thread de fundo de import/export/codec —
-# matava o processo inteiro (tela preta/crash sem mensagem) e todo
-# catch_unwind do codigo (fila_backup, fronteiras JNI da ponte) era codigo
-# morto. Unwind custa um pouco de tamanho e permite transformar panic em
-# mensagem pt-BR + arquivo de ultimo erro. Panic NUNCA pode atravessar a
-# fronteira JNI/extern "C": as fronteiras capturam com catch_unwind.
+# panic = "abort" (v6, 2026-12-28): unwind custou ~15 MB crus no .so
+# (69,6 -> 85,0 MB) e TODA atualizacao por cima travou "instalando"
+# infinito no Galaxy A32 (v2/v3/v5), enquanto a instalacao limpa da v4
+# (mesmo .so de 85 MB) passou — extrair/escanear .so gigante no update
+# de aparelho fraco e o suspeito; encolher de volta e a alavanca.
+# Preco honesto: catch_unwind vira codigo morto e panic mata o processo
+# (inclusive thread de fundo). O que fica: panic hook grava
+# lightforge-crash.txt/ultimo-erro.txt com flush+sync ANTES do abort e a
+# abertura seguinte mostra a tela de erro pt-BR com o resumo.
 [profile.android]
 inherits = "release"
 debug = false
@@ -324,7 +326,7 @@ lto = "fat"
 # (revisao performance 2026-12-27); custo de tamanho pequeno, medido no APK.
 codegen-units = 4
 strip = true
-panic = "unwind"
+panic = "abort"
 opt-level = "s"
 
 [profile.android.package]
