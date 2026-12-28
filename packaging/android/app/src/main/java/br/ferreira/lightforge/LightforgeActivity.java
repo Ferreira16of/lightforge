@@ -10,6 +10,7 @@ import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.database.Cursor;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -121,7 +122,9 @@ public class LightforgeActivity extends NativeActivity {
     // resultadoPendente segura o diálogo até o onResume (share com o app
     // fechado chega antes da janela retomar).
     private Dialog barraSeguranca;
+    private LinearLayout barraSegurancaLayout;
     private Button botaoImportar;
+    private Button botaoCamera;
     private boolean seletorAberto;
     private boolean retomada;
     private String resultadoPendente;
@@ -360,12 +363,17 @@ public class LightforgeActivity extends NativeActivity {
     // ---- rede de segurança Java: importar visível sem o egui ----
 
     /**
-     * Barra flutuante permanente sobre a surface nativa, no canto onde o
-     * egui põe os botões dele (inferior direito, acima da barra de abas):
-     * "Importar fotos" à esquerda de "Câmera manual", os dois em Java. Se o
-     * egui desenhar, a barra cobre os botões egui (mesmos rótulos, mesmas
-     * ações) e nada duplica na tela; se o egui ficar preto, os dois
-     * continuam visíveis e tocáveis.
+     * Dock de ações permanente sobre a surface nativa, encaixado de
+     * borda a borda logo acima da navegação inferior do egui:
+     * "Importar fotos" (laranja forja) ao lado de "Câmera manual"
+     * (placa quente). É a MESMA geometria e as MESMAS cores do dock
+     * que a shell egui reserva e desenha (`show_action_dock` em
+     * strip.rs: 72dp em retrato acima da nav de 64dp, 64dp em
+     * paisagem sem nav, margens de 16dp, vão de 12dp, botões de
+     * 52/48dp com raio de 14dp). Se o egui desenhar, a barra Java
+     * cobre o dock egui exatamente — nada duplica, nada flutua, nada
+     * aparece fantasma através dela; se o egui ficar preto, os dois
+     * botões continuam visíveis e tocáveis no lugar desenhado.
      *
      * A barra é uma JANELA PRÓPRIA (Dialog não-modal), não uma view da
      * Activity: o NativeActivity toma a surface e a entrada da janela
@@ -385,39 +393,35 @@ public class LightforgeActivity extends NativeActivity {
             LinearLayout barra = new LinearLayout(this);
             barra.setOrientation(LinearLayout.HORIZONTAL);
             barra.setGravity(Gravity.CENTER_VERTICAL);
-            barra.setPadding(dp(6), dp(6), dp(6), dp(6));
-            // O fundo da barra não consome toque: só os botões. Toque no
+            // O fundo do dock não consome toque: só os botões. Toque no
             // respiro entre eles atravessa para o egui (NOT_TOUCH_MODAL).
             barra.setClickable(false);
             barra.setFocusable(false);
             GradientDrawable fundo = new GradientDrawable();
-            // Opaco de verdade: os botões egui de reserva moram logo abaixo
-            // (mesmo canto, host.rs) e com fundo translúcido o fantasma deles
-            // aparecia através da barra — duplicado piscando no A32 (v7).
-            fundo.setColor(0xFF17130E); // carvão da marca, opaco
-            fundo.setCornerRadius(dp(20));
+            // Opaco de verdade, borda a borda, sem raio: é um dock
+            // encaixado, não um cartão flutuante. O fio quente no topo
+            // é o mesmo do dock egui (o stroke das outras bordas cai
+            // fora da tela). Com fundo translúcido o fantasma dos
+            // botões egui aparecia através da barra (A32, v7).
+            fundo.setColor(0xFF14110D); // carvão quente da marca, opaco
             fundo.setStroke(dp(1), 0xFF3A2E22);
             barra.setBackground(fundo);
-            barra.setElevation(dp(8));
+            barra.setElevation(0);
 
-            botaoImportar = botaoSeguranca("Importar fotos", 0xFFFF6A00, 0xFFD35400, 0xFF17130E);
-            botaoImportar.setTypeface(Typeface.DEFAULT_BOLD);
+            botaoImportar = botaoSeguranca("Importar fotos", 0xFFFF6A00, 0xFFD35400, 0xFF17130E, 0);
             botaoImportar.setContentDescription("Importar fotos da galeria");
             botaoImportar.setOnClickListener(v -> abrirSeletorFotos());
-            Button botaoCamera = botaoSeguranca("Câmera manual", 0xFF2A2118, 0xFF3A2E22, 0xFFE8E0D4);
+            botaoCamera = botaoSeguranca("Câmera manual", 0xFF241C15, 0xFF33281D, 0xFFF2EADE, 0xFF3A2E22);
             botaoCamera.setContentDescription("Abrir a câmera manual");
             botaoCamera.setOnClickListener(v -> abrirCameraManual());
 
-            // Largura livre com mínimo: fontScale grande expande a barra
-            // em vez de cortar o rótulo.
-            botaoImportar.setMinWidth(dp(148));
-            barra.addView(botaoImportar, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(56)));
-            botaoCamera.setMinWidth(dp(132));
-            LinearLayout.LayoutParams paramsCamera = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(56));
-            paramsCamera.leftMargin = dp(8);
+            // Pesos 54/46 como no dock egui: o primário leva um pouco
+            // mais de largura, os dois dividem a tela inteira.
+            barra.addView(botaoImportar, new LinearLayout.LayoutParams(0, dp(52), 54f));
+            LinearLayout.LayoutParams paramsCamera = new LinearLayout.LayoutParams(0, dp(52), 46f);
+            paramsCamera.leftMargin = dp(12);
             barra.addView(botaoCamera, paramsCamera);
+            barraSegurancaLayout = barra;
 
             Dialog janela = new Dialog(this, android.R.style.Theme_Translucent_NoTitleBar);
             janela.setContentView(barra);
@@ -439,13 +443,15 @@ public class LightforgeActivity extends NativeActivity {
                         // fraca (Mali do A32).
                         | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED);
                 WindowManager.LayoutParams params = janelaAndroid.getAttributes();
-                params.width = ViewGroup.LayoutParams.WRAP_CONTENT;
+                params.width = ViewGroup.LayoutParams.MATCH_PARENT;
                 params.height = ViewGroup.LayoutParams.WRAP_CONTENT;
-                // Mesmo canto dos botões egui (host.rs): 12dp da direita,
-                // 76dp acima da barra de abas + barra de navegação.
-                params.gravity = Gravity.BOTTOM | Gravity.RIGHT;
-                params.x = dp(12);
-                params.y = dp(76) + alturaBarraNavegacao();
+                // Encaixado embaixo, acima da navegação inferior do
+                // egui (64dp em retrato; em paisagem não há nav e o
+                // dock encosta na safe area). aplicarGeometriaDock()
+                // mantém isto certo ao girar o aparelho.
+                params.gravity = Gravity.BOTTOM;
+                params.x = 0;
+                params.y = deslocamentoDock();
                 // Sem animação de janela: o fade/scale padrão de Dialog é
                 // outra fonte de véu piscando ao mostrar a barra.
                 params.windowAnimations = 0;
@@ -455,7 +461,8 @@ public class LightforgeActivity extends NativeActivity {
                 janelaAndroid.setAttributes(params);
             }
             barraSeguranca = janela;
-            Log.i("Lightforge", "barra de segurança montada (janela própria não-modal)");
+            aplicarGeometriaDock();
+            Log.i("Lightforge", "dock de ações montado (janela própria não-modal)");
         } catch (RuntimeException e) {
             barraSeguranca = null;
             Log.e("Lightforge", "barra de segurança não montou", e);
@@ -501,26 +508,81 @@ public class LightforgeActivity extends NativeActivity {
         }
     }
 
-    private Button botaoSeguranca(String rotulo, int fundo, int fundoPressionado, int texto) {
+    private Button botaoSeguranca(String rotulo, int fundo, int fundoPressionado, int texto, int borda) {
         Button b = new Button(this);
         b.setText(rotulo);
         b.setAllCaps(false);
         b.setTextSize(15);
+        b.setTypeface(Typeface.DEFAULT_BOLD);
         b.setTextColor(texto);
-        b.setMinHeight(dp(56));
+        b.setSingleLine(true);
+        b.setMinHeight(dp(48));
         b.setPadding(dp(12), 0, dp(12), 0);
         StateListDrawable estados = new StateListDrawable();
-        estados.addState(new int[]{android.R.attr.state_pressed}, fundoBotao(fundoPressionado));
-        estados.addState(new int[]{}, fundoBotao(fundo));
+        estados.addState(new int[]{android.R.attr.state_pressed}, fundoBotao(fundoPressionado, borda));
+        estados.addState(new int[]{}, fundoBotao(fundo, borda));
         b.setBackground(estados);
         return b;
     }
 
-    private GradientDrawable fundoBotao(int cor) {
+    private GradientDrawable fundoBotao(int cor, int borda) {
         GradientDrawable d = new GradientDrawable();
         d.setColor(cor);
         d.setCornerRadius(dp(14));
+        if (borda != 0) {
+            d.setStroke(dp(1), borda);
+        }
         return d;
+    }
+
+    /** Retrato tem navegação inferior de 64dp embaixo do dock. */
+    private boolean retrato() {
+        return getResources().getConfiguration().orientation != Configuration.ORIENTATION_LANDSCAPE;
+    }
+
+    /** Quanto o dock sobe a partir da base da tela: nav do egui + barra do sistema. */
+    private int deslocamentoDock() {
+        return (retrato() ? dp(64) : 0) + alturaBarraNavegacao();
+    }
+
+    /**
+     * Geometria do dock pela orientação, igual à da shell egui:
+     * retrato 72dp (respiro 10 + botão 52 + respiro 10) acima da nav;
+     * paisagem 64dp (8 + 48 + 8) encostado na safe area. Só ajusta
+     * padding, alturas e atributos da janela — nunca dismiss/show,
+     * que era o ciclo do véu piscando (A32, v7).
+     */
+    private void aplicarGeometriaDock() {
+        if (barraSegurancaLayout == null) {
+            return;
+        }
+        int respiro = dp(retrato() ? 10 : 8);
+        barraSegurancaLayout.setPadding(dp(16), respiro, dp(16), respiro);
+        int alturaBotao = dp(retrato() ? 52 : 48);
+        for (Button botao : new Button[]{botaoImportar, botaoCamera}) {
+            if (botao != null) {
+                ViewGroup.LayoutParams lp = botao.getLayoutParams();
+                lp.height = alturaBotao;
+                botao.setLayoutParams(lp);
+            }
+        }
+        if (barraSeguranca != null && barraSeguranca.getWindow() != null) {
+            Window janelaAndroid = barraSeguranca.getWindow();
+            WindowManager.LayoutParams params = janelaAndroid.getAttributes();
+            params.width = ViewGroup.LayoutParams.MATCH_PARENT;
+            params.gravity = Gravity.BOTTOM;
+            params.x = 0;
+            params.y = deslocamentoDock();
+            janelaAndroid.setAttributes(params);
+        }
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration novaConfiguracao) {
+        super.onConfigurationChanged(novaConfiguracao);
+        // Girar o aparelho: o dock acompanha a shell egui (nav some na
+        // paisagem, alturas mudam) sem recriar a janela da barra.
+        aplicarGeometriaDock();
     }
 
     private int alturaBarraNavegacao() {
@@ -574,6 +636,41 @@ public class LightforgeActivity extends NativeActivity {
                     .show();
         } catch (RuntimeException e) {
             mostrarToast(texto, true);
+        }
+    }
+
+    // Erro fatal antes de a janela abrir (nenhum renderizador respondeu,
+    // ex.: Galaxy S8/Android 9): o Rust chama da thread dele e fica
+    // esperando nesta trava até o usuário tocar em Fechar — sem isso o
+    // processo acabaria e o diálogo morreria junto, que era o
+    // "abre preto e fecha calado". Não depende de GPU nem do egui.
+    private final java.util.concurrent.CountDownLatch erroFatalLido =
+            new java.util.concurrent.CountDownLatch(1);
+
+    public void mostrarErroFatal(String texto) {
+        runOnUiThread(() -> {
+            try {
+                new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                        .setTitle("Lightforge não conseguiu abrir")
+                        .setMessage(texto)
+                        .setCancelable(false)
+                        .setPositiveButton("Fechar", (dialogo, qual) -> {
+                            erroFatalLido.countDown();
+                            finish();
+                        })
+                        .show();
+            } catch (RuntimeException e) {
+                Log.e("Lightforge", "diálogo de erro fatal não abriu", e);
+                mostrarToast(texto, true);
+                erroFatalLido.countDown();
+            }
+        });
+        try {
+            // Teto de segurança: se a UI nunca mostrar o diálogo, o
+            // processo não fica pendurado pra sempre.
+            erroFatalLido.await(10, java.util.concurrent.TimeUnit.MINUTES);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         }
     }
 
@@ -658,6 +755,19 @@ public class LightforgeActivity extends NativeActivity {
     @Override
     protected void onCreate(Bundle estado) {
         super.onCreate(estado); // NativeActivity carrega o .so aqui
+        if (!PONTE_CARREGADA) {
+            // Sem a ponte nativa o Rust nem roda: erro visível em
+            // pt-BR, nunca preto-e-fecha calado (S8/Android 9, v8).
+            new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                    .setTitle("Lightforge não conseguiu abrir")
+                    .setMessage("A parte interna do Lightforge não carregou neste aparelho. "
+                            + "Suas fotos estão salvas. Reinicie o aparelho e abra de novo; "
+                            + "se continuar, atualize o Android nas configurações.")
+                    .setCancelable(false)
+                    .setPositiveButton("Fechar", (d, q) -> finish())
+                    .show();
+            return;
+        }
         instalarBarraSeguranca(); // monta a janela; quem mostra é o onResume
         entregarIntent(getIntent());
     }

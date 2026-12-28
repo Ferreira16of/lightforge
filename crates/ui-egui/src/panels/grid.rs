@@ -1399,8 +1399,12 @@ fn reorder_drop(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId, r: Rect
 /// the photo count.
 fn library_header(app: &LightcraftApp, ui: &mut egui::Ui, cnt: &str) -> Rect {
     let t = Tokens::get(ui.ctx());
-    let (hr, _) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::hover());
-    ui.painter().rect_filled(hr, 0.0, t.canvas);
+    // No celular o cabeçalho respira (56dp, margem de 24 alinhada com a
+    // biblioteca vazia) e a contagem mora numa placa quente; no
+    // desktop, o cabeçalho original de 44dp.
+    let mobile = crate::mobile_shell::action_dock_height(ui.ctx()) > 0.0;
+    let (hr, _) = ui.allocate_exact_size(vec2(ui.available_width(), if mobile { 56.0 } else { 44.0 }), Sense::hover());
+    ui.painter().rect_filled(hr, 0.0, if mobile { egui::Color32::from_rgb(0x0D, 0x0B, 0x09) } else { t.canvas });
     let full = crate::i18n::source_title(&app.session);
     // the title gives way to the count: a long album or folder name is trimmed, in full on hover;
     // a count wider than all but the title's ellipsis (a narrow centre pane) is cut, as a Local
@@ -1412,17 +1416,37 @@ fn library_header(app: &LightcraftApp, ui: &mut egui::Ui, cnt: &str) -> Rect {
         .x
         .ceil()
         .min((hr.width() - 96.0).max(0.0).floor());
-    let room = (hr.width() - 20.0 - count_w - 36.0).max(0.0);
-    let font = Tokens::role(ui, TypeRole::Heading);
+    let margin = if mobile { 24.0 } else { 20.0 };
+    let room = (hr.width() - margin - count_w - 36.0).max(0.0);
+    let font = if mobile { t.semibold(19.0) } else { Tokens::role(ui, TypeRole::Heading) };
     let title = crate::widgets::elide_head(&full, room, |s| ui.painter().layout_no_wrap(s.to_string(), font.clone(), t.text).size().x);
-    let title_rect = ui.painter().text(pos2(hr.left() + 20.0, hr.center().y), Align2::LEFT_CENTER, &title, font, t.text);
-    let count_box = Rect::from_min_max(pos2(hr.right() - 20.0 - count_w, hr.top()), pos2(hr.right() - 20.0, hr.bottom()));
-    let label = egui::Label::new(egui::RichText::new(cnt).font(Tokens::role(ui, TypeRole::Label)).color(t.text_dim))
-        .truncate()
-        .show_tooltip_when_elided(false);
-    let count = ui
-        .scope_builder(egui::UiBuilder::new().max_rect(count_box).layout(egui::Layout::right_to_left(egui::Align::Center)), |ui| ui.add(label))
-        .inner;
+    let title_rect = ui.painter().text(pos2(hr.left() + margin, hr.center().y), Align2::LEFT_CENTER, &title, font, t.text);
+    let mut count_box = Rect::from_min_max(pos2(hr.right() - margin - count_w, hr.top()), pos2(hr.right() - margin, hr.bottom()));
+    if mobile {
+        // A contagem ("0 fotos") numa placa quente com fio da marca,
+        // em vez de texto solto encostado na borda; a placa termina na
+        // mesma margem de 24 do título e o texto centra nela.
+        let plate = Rect::from_center_size(
+            pos2(hr.right() - margin - (count_w + 24.0) / 2.0, hr.center().y),
+            vec2(count_w + 24.0, 28.0),
+        );
+        ui.painter().rect_filled(plate, 14.0, crate::mobile_shell::FORGE_PLATE);
+        ui.painter().rect_stroke(plate, 14.0, egui::Stroke::new(1.0, crate::mobile_shell::FORGE_STROKE), egui::StrokeKind::Inside);
+        count_box = plate;
+    }
+    let label = egui::Label::new(
+        egui::RichText::new(cnt)
+            .font(if mobile { t.semibold(12.5) } else { Tokens::role(ui, TypeRole::Label) })
+            .color(if mobile { crate::mobile_shell::FORGE_INK_DIM } else { t.text_dim }),
+    )
+    .truncate()
+    .show_tooltip_when_elided(false);
+    let layout = if mobile {
+        egui::Layout::centered_and_justified(egui::Direction::LeftToRight)
+    } else {
+        egui::Layout::right_to_left(egui::Align::Center)
+    };
+    let count = ui.scope_builder(egui::UiBuilder::new().max_rect(count_box).layout(layout), |ui| ui.add(label)).inner;
     // the title reads in full on hover only where it was trimmed
     crate::widgets::register_with_tooltip(ui, "grid:title", title_rect, (title != full).then_some(full.as_str()));
     crate::widgets::register(ui, "grid:count", count.rect);

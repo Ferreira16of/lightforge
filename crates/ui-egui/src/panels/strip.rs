@@ -141,8 +141,11 @@ pub(crate) fn show_bottom(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     let plan = crate::mobile_shell::plan_for(ui.ctx());
     let height = plan.bottom_nav_height_dp.max(56.0);
     let rect = egui::Rect::from_min_size(ui.max_rect().min, egui::vec2(ui.max_rect().width(), height));
-    ui.painter().rect_filled(rect, 0.0, t.chrome);
-    ui.painter().hline(rect.x_range(), rect.top(), egui::Stroke::new(1.0, t.divider));
+    // A navegação inferior é superfície da marca (carvão quente), a
+    // mesma família do dock de ações logo acima dela: as duas barras
+    // leem como uma base só, não como dois remendos empilhados.
+    ui.painter().rect_filled(rect, 0.0, crate::mobile_shell::FORGE_COAL);
+    ui.painter().hline(rect.x_range(), rect.top(), egui::Stroke::new(1.0, crate::mobile_shell::FORGE_STROKE));
     let mut child = ui.new_child(egui::UiBuilder::new().id_salt("lightforge-bottom-nav").max_rect(rect));
     crate::widgets::announce_region(&child, egui::accesskit::Role::Toolbar, crate::i18n::tr("Tool strip"));
     let has_photo = app.session.active().is_some();
@@ -186,46 +189,59 @@ pub(crate) fn show_bottom(app: &mut LightcraftApp, ui: &mut egui::Ui) {
                         egui::WidgetInfo::selected(egui::accesskit::Role::Button, enabled, selected, crate::i18n::tr(label))
                     });
                     let ink = if !enabled {
-                        t.text_disabled
+                        // Desabilitado continua legível (sem foto, Editar e
+                        // companhia esperam): quieto, não apagado.
+                        egui::Color32::from_rgb(0x7A, 0x6E, 0x60)
                     } else if selected {
-                        t.text
+                        crate::mobile_shell::FORGE_AMBER
                     } else {
-                        t.icon
+                        crate::mobile_shell::FORGE_INK_DIM
                     };
+                    // O item atual mora numa placa quente atrás do ícone
+                    // (o sinal não é só a cor: placa + âmbar + rótulo
+                    // semibold), em vez do tracinho solto no topo da v8.
                     if selected {
-                        let pill = egui::Rect::from_center_size(
-                            egui::pos2(item_rect.center().x, item_rect.top() + 3.0),
-                            vec2(40.0, 4.0),
+                        let plate = egui::Rect::from_center_size(
+                            egui::pos2(item_rect.center().x, item_rect.top() + height * 0.34),
+                            vec2(52.0, 30.0),
                         );
-                        ui.painter().rect_filled(pill, 2.0, crate::mobile_shell::FORGE_ORANGE);
+                        ui.painter().rect_filled(plate, 15.0, crate::mobile_shell::FORGE_PLATE);
+                        ui.painter().rect_stroke(
+                            plate,
+                            15.0,
+                            egui::Stroke::new(1.0, crate::mobile_shell::FORGE_STROKE),
+                            egui::StrokeKind::Inside,
+                        );
                     }
                     let icon_rect = egui::Rect::from_center_size(
-                        egui::pos2(item_rect.center().x, item_rect.top() + height * 0.36),
-                        vec2(24.0, 24.0),
+                        egui::pos2(item_rect.center().x, item_rect.top() + height * 0.34),
+                        vec2(23.0, 23.0),
                     );
                     crate::icons::paint(ui.painter(), icon_rect, icon, ink);
-                    // O rótulo cabe no item: a fonte encolhe de 11 até 9 antes de
+                    // O rótulo cabe no item: a fonte encolhe de 11,5 até 9,5 antes de
                     // qualquer corte (Predefinições em 411dp), e só então reticências —
                     // texto pintado além do item invadia o vizinho e a borda da tela.
+                    // O atual é semibold: hierarquia por peso, não só por cor.
                     let label = crate::i18n::tr(label);
-                    let room = (item_w - 6.0).max(1.0);
-                    let mut font_size = 11.0;
-                    let mut galley = ui.painter().layout_no_wrap(label.to_string(), egui::FontId::proportional(font_size), ink);
-                    while galley.size().x > room && font_size > 9.0 {
+                    let room = (item_w - 4.0).max(1.0);
+                    let face = |size: f32| if selected { t.semibold(size) } else { egui::FontId::proportional(size) };
+                    let mut font_size = 11.5;
+                    let mut galley = ui.painter().layout_no_wrap(label.to_string(), face(font_size), ink);
+                    while galley.size().x > room && font_size > 9.5 {
                         font_size -= 0.5;
-                        galley = ui.painter().layout_no_wrap(label.to_string(), egui::FontId::proportional(font_size), ink);
+                        galley = ui.painter().layout_no_wrap(label.to_string(), face(font_size), ink);
                     }
                     if galley.size().x > room {
                         let mut cut: String = label.chars().collect();
                         while cut.chars().count() > 1 {
                             cut.pop();
-                            galley = ui.painter().layout_no_wrap(format!("{cut}…"), egui::FontId::proportional(font_size), ink);
+                            galley = ui.painter().layout_no_wrap(format!("{cut}…"), face(font_size), ink);
                             if galley.size().x <= room {
                                 break;
                             }
                         }
                     }
-                    let label_pos = egui::pos2(item_rect.center().x, item_rect.bottom() - 13.0) - galley.size() / 2.0;
+                    let label_pos = egui::pos2(item_rect.center().x, item_rect.bottom() - 11.0) - galley.size() / 2.0;
                     ui.painter().galley(label_pos, galley, ink);
                     if enabled && response.clicked() {
                         if id == "more" {
@@ -256,11 +272,112 @@ pub(crate) fn show_bottom(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     let content_w = items.len() as f32 * item_w;
     let offset = scrolled.state.clamped_offset().x;
     if offset > 1.0 {
-        paint_nav_scroll_hint(ui, rect, t.chrome, t.icon, false);
+        paint_nav_scroll_hint(ui, rect, crate::mobile_shell::FORGE_COAL, crate::mobile_shell::FORGE_INK_DIM, false);
     }
     if offset < content_w - rect.width() - 1.0 {
-        paint_nav_scroll_hint(ui, rect, t.chrome, t.icon, true);
+        paint_nav_scroll_hint(ui, rect, crate::mobile_shell::FORGE_COAL, crate::mobile_shell::FORGE_INK_DIM, true);
     }
+}
+
+/// O dock de ações do Lightforge: "Importar fotos" (primário, laranja
+/// forja) e "Câmera manual" (secundário, placa quente), encaixado de
+/// borda a borda logo acima da navegação inferior — parte do desenho,
+/// com a altura reservada pela shell (`mobile_shell::action_dock_height`),
+/// nunca um remendo flutuante sobre o conteúdo. A barra Java de
+/// segurança do Android cobre exatamente este retângulo com as mesmas
+/// cores e tamanhos: se o egui desenhar, os dois coincidem; se o egui
+/// ficar preto, a barra Java continua visível e tocável no mesmo lugar.
+/// Importar roda o comando original (`file.addPhotos`, que no Android
+/// abre o photo picker pelo gancho do host); Câmera chama o gancho do
+/// host e, sem host (janela estreita no desktop), diz onde ela mora.
+pub(crate) fn show_action_dock(app: &mut LightcraftApp, ui: &mut egui::Ui) {
+    use crate::mobile_shell as forge;
+    let t = Tokens::get(ui.ctx());
+    let rect = ui.max_rect();
+    ui.painter().rect_filled(rect, 0.0, forge::FORGE_COAL);
+    ui.painter().hline(rect.x_range(), rect.top(), egui::Stroke::new(1.0, forge::FORGE_STROKE));
+    crate::widgets::announce_region(ui, egui::accesskit::Role::Toolbar, crate::i18n::tr("Import and camera"));
+    // Margens e respiros do sistema: 16dp nas bordas, 12dp entre os
+    // botões; o primário leva um pouco mais de largura que o secundário.
+    let pad = 16.0;
+    let gap = 12.0;
+    let inner = rect.shrink2(vec2(pad, (rect.height() - 52.0).max(16.0) / 2.0));
+    let total = inner.width() - gap;
+    let import_w = (total * 0.54).round();
+    let import_rect = egui::Rect::from_min_size(inner.min, vec2(import_w, inner.height()));
+    let camera_rect = egui::Rect::from_min_size(egui::pos2(inner.left() + import_w + gap, inner.top()), vec2(total - import_w, inner.height()));
+    if dock_button(ui, &t, import_rect, "dock:import", crate::i18n::tr("Import Photos"), true) {
+        if let Err(e) = app.run("file.addPhotos", json!({})) {
+            app.toast_error(ui.ctx(), e);
+        }
+    }
+    if dock_button(ui, &t, camera_rect, "dock:camera", crate::i18n::tr("Manual Camera"), false) && !forge::open_camera() {
+        app.toast(ui.ctx(), crate::i18n::tr("The manual camera lives in the Lightforge Android app"));
+    }
+}
+
+/// Um botão do dock: alvo cheio do retângulo (≥48dp), glifo + rótulo
+/// semibold centrados, estados de toque e foco pintados na marca.
+fn dock_button(ui: &mut egui::Ui, t: &Tokens, rect: egui::Rect, id: &str, label: &str, primary: bool) -> bool {
+    use crate::mobile_shell as forge;
+    let response = ui.interact(rect, egui::Id::unique(id), egui::Sense::click());
+    crate::widgets::register_response(id, rect, &response);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, label));
+    let pressed = response.is_pointer_button_down_on();
+    let (fill, ink) = if primary {
+        (if pressed { egui::Color32::from_rgb(0xD3, 0x54, 0x00) } else { forge::FORGE_ORANGE }, forge::FORGE_ON_ORANGE)
+    } else if pressed {
+        (egui::Color32::from_rgb(0x33, 0x28, 0x1D), forge::FORGE_INK)
+    } else {
+        (forge::FORGE_PLATE, forge::FORGE_INK)
+    };
+    ui.painter().rect_filled(rect, 14.0, fill);
+    if !primary {
+        ui.painter().rect_stroke(rect, 14.0, egui::Stroke::new(1.0, forge::FORGE_STROKE), egui::StrokeKind::Inside);
+    }
+    if response.has_focus() {
+        ui.painter().rect_stroke(rect.expand(2.0), 16.0, egui::Stroke::new(2.0, forge::FORGE_AMBER), egui::StrokeKind::Outside);
+    }
+    // Glifo à esquerda do rótulo, o conjunto centrado no botão.
+    let font = t.semibold(15.5);
+    let galley = ui.painter().layout_no_wrap(label.to_string(), font, ink);
+    let glyph_side = 20.0;
+    let group_w = glyph_side + 8.0 + galley.size().x;
+    let glyph_rect = egui::Rect::from_center_size(egui::pos2(rect.center().x - group_w / 2.0 + glyph_side / 2.0, rect.center().y), vec2(glyph_side, glyph_side));
+    if primary {
+        paint_import_glyph(ui.painter(), glyph_rect, ink);
+    } else {
+        paint_camera_glyph(ui.painter(), glyph_rect, ink);
+    }
+    ui.painter().galley(egui::pos2(glyph_rect.right() + 8.0, rect.center().y - galley.size().y / 2.0), galley, ink);
+    response.clicked()
+}
+
+/// Glifo de importar: seta descendo para a bandeja da biblioteca.
+fn paint_import_glyph(painter: &egui::Painter, rect: egui::Rect, ink: egui::Color32) {
+    let stroke = egui::Stroke::new(2.0, ink);
+    let cx = rect.center().x;
+    painter.line_segment([egui::pos2(cx, rect.top() + 1.0), egui::pos2(cx, rect.center().y + 2.0)], stroke);
+    painter.line_segment([egui::pos2(cx - 4.5, rect.center().y - 2.5), egui::pos2(cx, rect.center().y + 2.0)], stroke);
+    painter.line_segment([egui::pos2(cx + 4.5, rect.center().y - 2.5), egui::pos2(cx, rect.center().y + 2.0)], stroke);
+    // A bandeja: base com as pontinhas viradas para cima.
+    let base = rect.bottom() - 2.0;
+    painter.line_segment([egui::pos2(rect.left() + 1.0, base - 4.0), egui::pos2(rect.left() + 1.0, base)], stroke);
+    painter.line_segment([egui::pos2(rect.left() + 1.0, base), egui::pos2(rect.right() - 1.0, base)], stroke);
+    painter.line_segment([egui::pos2(rect.right() - 1.0, base), egui::pos2(rect.right() - 1.0, base - 4.0)], stroke);
+}
+
+/// Glifo da câmera manual: corpo com o ressalto do dial e a lente.
+fn paint_camera_glyph(painter: &egui::Painter, rect: egui::Rect, ink: egui::Color32) {
+    let stroke = egui::Stroke::new(2.0, ink);
+    let body = egui::Rect::from_min_max(egui::pos2(rect.left() + 1.0, rect.top() + 5.0), egui::pos2(rect.right() - 1.0, rect.bottom() - 2.0));
+    painter.rect_stroke(body, 3.0, stroke, egui::StrokeKind::Inside);
+    // O ressalto superior (dial/prisma), deslocado como numa câmera de verdade.
+    painter.line_segment([egui::pos2(rect.left() + 5.0, body.top()), egui::pos2(rect.left() + 7.0, rect.top() + 2.0)], stroke);
+    painter.line_segment([egui::pos2(rect.left() + 7.0, rect.top() + 2.0), egui::pos2(rect.right() - 6.0, rect.top() + 2.0)], stroke);
+    painter.line_segment([egui::pos2(rect.right() - 6.0, rect.top() + 2.0), egui::pos2(rect.right() - 4.0, body.top())], stroke);
+    painter.circle_stroke(body.center(), 4.2, stroke);
+    painter.circle_filled(egui::pos2(body.right() - 3.5, body.top() + 3.5), 1.1, ink);
 }
 
 pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {

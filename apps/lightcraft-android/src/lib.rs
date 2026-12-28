@@ -16,6 +16,7 @@ pub mod catalogo;
 pub mod fila_backup;
 pub mod locale;
 pub mod memoria;
+pub mod renderizador;
 
 #[cfg(target_os = "android")]
 mod host;

@@ -355,3 +355,4 @@ fn the_welcome_frame_follows_the_dark_theme_without_a_shell_root() {
     let contrast = crate::button::contrast(ink, frame_fill);
     assert!(contrast >= 4.5, "heading ink {ink:?} on frame {frame_fill:?}: contrast {contrast:.2}");
 }
+

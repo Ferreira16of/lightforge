@@ -1983,7 +1983,14 @@ pub fn show(app: &mut crate::LightcraftApp, ui: &mut egui::Ui) {
         let ui = &mut canvas;
         #[cfg(test)]
         crate::widgets::register(ui, "panel:photoView", ui.max_rect());
-        crate::panels::bottombar::show(app, ui);
+        // Biblioteca vazia no celular: a barra de modos/slider não tem
+        // o que controlar e virava ruído órfão acima da navegação (v8).
+        // Ela volta com a primeira foto; no desktop, sempre como era.
+        let empty_mobile = crate::panels::empty_library::shown(&app.session)
+            && crate::mobile_shell::action_dock_height(ui.ctx()) > 0.0;
+        if !empty_mobile {
+            crate::panels::bottombar::show(app, ui);
+        }
         let bg = match app.ui.view {
             // View ▸ Appearance ▸ Loupe Background: the colour behind the photo in the Detail view
             crate::state::ViewMode::Detail => app.ui.settings.loupe_background.color().unwrap_or(t.canvas),

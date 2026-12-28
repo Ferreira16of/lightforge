@@ -200,17 +200,35 @@ pub extern "C" fn android_main(app: AndroidApp) {
     lightcraft_ui_egui::mobile_shell::set_gallery_import_hook(
         crate::ponte_android::abrir_seletor,
     );
-    // Renderizador: Vulkan com GLES de reserva no mesmo wgpu (o backend
-    // GL do wgpu vem compilado via egui-wgpu/default). Aparelho sem Vulkan
-    // utilizável cai pro GLES na escolha do adaptador, em vez de janela
-    // que não abre. Glow não entra: exigiria feature nova (glutin) e o
-    // wgpu/GLES já cobre o fallback.
+    // O botão Câmera manual do dock de ações abre a CameraManualActivity
+    // (Camera2/DNG, fallback JPEG honesto) pela ponte.
+    lightcraft_ui_egui::mobile_shell::set_camera_hook(crate::ponte_android::abrir_camera);
+    // Renderizador: sonda ANTES da janela, Vulkan primeiro e GLES de
+    // reserva de verdade (renderizador.rs). Antes o host só declarava
+    // `VULKAN | GL` e o egui-wgpu escolhia um adaptador só — no Galaxy
+    // S8/Android 9 (Mali-G71, Vulkan 1.0) o device/pipeline falhava nesse
+    // adaptador, o GLES compilado no binário nunca era tentado e o app
+    // fechava calado (tela preta, 2026-12-28). Agora cada adaptador cria
+    // device + pipeline de verdade até um funcionar; o que funcionar vai
+    // pronto pro eframe (`WgpuSetup::Existing`, igual ao probe do desktop
+    // em window_gpu.rs). Glow não entra: exigiria feature nova (glutin) e
+    // o wgpu/GLES já cobre o fallback.
+    let app_para_erro = app.clone();
     let mut wgpu_options = eframe::NativeOptions::default().wgpu_options;
-    if let eframe::egui_wgpu::WgpuSetup::CreateNew(novo) = &mut wgpu_options.wgpu_setup {
-        novo.instance_descriptor.backends =
-            eframe::egui_wgpu::wgpu::Backends::VULKAN | eframe::egui_wgpu::wgpu::Backends::GL;
+    match sondar_renderizador() {
+        Ok(pronto) => {
+            wgpu_options.wgpu_setup = eframe::egui_wgpu::WgpuSetup::Existing(pronto);
+        }
+        Err(texto) => {
+            // Nenhum renderizador: sem janela não há egui pra mostrar o
+            // erro, então quem mostra é o diálogo Java (não depende de
+            // GPU) — nunca fechar calado nem preto mudo.
+            log::error!("Nenhum renderizador abriu: {texto}");
+            registrar_queda(&texto);
+            mostrar_erro_fatal(&app_para_erro, &texto);
+            return;
+        }
     }
-    log::info!("Renderizador: wgpu com Vulkan e GLES de reserva.");
     let options = eframe::NativeOptions {
         android_app: Some(app),
         wgpu_options,
@@ -222,22 +240,43 @@ pub extern "C" fn android_main(app: AndroidApp) {
         Box::new(move |cc| {
             lightcraft_ui_egui::theme::install_fonts(&cc.egui_ctx);
             log::info!("Janela criada; montando a tela principal.");
-            Ok(Box::new(LightforgeApp::new(
-                insets,
-                font_scale,
-                dir_biblioteca,
-                queda,
-            )))
+            let mut app_host = LightforgeApp::new(insets, font_scale, dir_biblioteca, queda);
+            // O runtime do framework (plugin de pass do egui) e quem fecha
+            // cada pass do overlay modal: sem ele os hooks de begin/end
+            // nunca rodam, a camada do dialogo Bem-vindo nunca assenta
+            // (aparece/some entre quadros, o veu fica, Pular nao fecha de
+            // vez e o tour volta — A32 e Pixel 8, v8). Desktop e web
+            // instalam antes do primeiro quadro
+            // (apps/lightcraft/src/main.rs, apps/lightcraft-web/src/web.rs);
+            // o host Android era o unico que nao instalava. Falha aqui nao
+            // vira tela preta: vira a tela de erro pt-BR do host.
+            if let Err(erro) = app_host.app.try_install_framework(&cc.egui_ctx) {
+                log::error!("Nao consegui instalar o runtime da interface: {erro}");
+                registrar_queda(&format!(
+                    "Não consegui preparar a interface do Lightforge ({erro})."
+                ));
+                app_host.erro_fatal = Some(format!(
+                    "Não consegui preparar a interface ({erro})."
+                ));
+            } else {
+                log::info!("Runtime da interface instalado (overlay modal com hooks de pass).");
+            }
+            Ok(Box::new(app_host))
         }),
     ) {
-        // Sem janela não há tela de erro pra desenhar: o relato vai pro
-        // log e pro arquivo de queda, e a próxima abertura mostra em
-        // pt-BR o que houve e o próximo passo.
-        log::error!("Nao consegui abrir a janela do Lightforge: {erro}");
-        registrar_queda(&format!(
+        // Sem janela não há egui pra desenhar a tela de erro: o relato
+        // vai pro log/arquivo de queda E pro diálogo Java agora, em
+        // pt-BR acionável — a próxima abertura mostrar não basta quando
+        // toda abertura morre no mesmo lugar (S8/Android 9).
+        let texto = format!(
             "Não consegui abrir a janela do Lightforge ({erro}). \
-             Feche o app e abra de novo; se continuar, reinicie o aparelho."
-        ));
+             Suas fotos estão salvas. Reinicie o aparelho e abra de novo; \
+             se continuar, atualize o Android nas configurações do aparelho. \
+             O registro completo está em lightforge.log, na pasta do app."
+        );
+        log::error!("Nao consegui abrir a janela do Lightforge: {erro}");
+        registrar_queda(&texto);
+        mostrar_erro_fatal(&app_para_erro, &texto);
     }
 }
 
@@ -689,40 +728,25 @@ impl eframe::App for LightforgeApp {
                         });
                 });
         }
-        // Botoes Importar + camera manual (56dp), canto inferior direito
-        // acima da barra de abas, nos mesmos lugares/tamanhos da barra
-        // Java (que cobre os dois quando a janela dela mostra: fundo
-        // OPACO e mais larga/alta que os dois juntos, mesmos rotulos e
-        // acoes — nada duplica nem aparece fantasma atraves dela; v7
-        // tinha fundo translucido e o duplicado vazava). Sem a barra Java — ou com
-        // o egui vivo e ela nao — importar continua alcancavel aqui:
-        // Importar abre o photo picker pela ponte, Camera abre a
-        // CameraManualActivity (Camera2/DNG, fallback JPEG honesto). A UI
-        // original continua inteira atras.
-        {
-            let insets = lightcraft_ui_egui::mobile_shell::safe_insets(ui.ctx());
-            egui::Area::new(egui::Id::unique("lightforge-importar-camera-botoes"))
-                .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-12.0 - insets.right, -76.0 - insets.bottom))
-                .show(ui.ctx(), |ui| {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 8.0;
-                        if ui.add_sized([148.0, 56.0], egui::Button::new("Importar fotos")).clicked() {
-                            crate::ponte_android::abrir_seletor();
-                        }
-                        if ui.add_sized([132.0, 56.0], egui::Button::new("Câmera manual")).clicked() {
-                            crate::ponte_android::abrir_camera();
-                        }
-                    });
-                });
-        }
+        // Importar fotos + Câmera manual moram no dock de ações da
+        // shell egui (altura reservada acima da navegação inferior,
+        // `show_action_dock`), coberto exatamente pela barra Java de
+        // segurança. Os botões flutuantes que viviam aqui duplicavam o
+        // dock e liam como remendo sobre a tela (v8, reprovado no A32).
         // Cartao da biblioteca sobre o app: ultima foto importada com
         // salvar/compartilhar (48dp) e as mensagens recentes, com botao
         // Entendi para dispensar. Some quando nao ha nada a mostrar.
         let ultima = crate::ponte_android::ultima_foto();
         if ultima.is_some() || !self.mensagens.is_empty() {
             let insets = lightcraft_ui_egui::mobile_shell::safe_insets(ui.ctx());
+            let plan = lightcraft_ui_egui::mobile_shell::plan_for(ui.ctx());
+            let nav_h = if plan.bottom_nav_visible { plan.bottom_nav_height_dp.max(56.0) } else { 0.0 };
+            let dock_h = lightcraft_ui_egui::mobile_shell::action_dock_height(ui.ctx());
             egui::Area::new(egui::Id::new("lightforge-biblioteca-cartao"))
-                .anchor(egui::Align2::LEFT_BOTTOM, egui::vec2(12.0 + insets.left, -76.0 - insets.bottom))
+                .anchor(
+                    egui::Align2::LEFT_BOTTOM,
+                    egui::vec2(12.0 + insets.left, -12.0 - nav_h - dock_h - insets.bottom),
+                )
                 .show(ui.ctx(), |ui| {
                     egui::Frame::new()
                         .fill(egui::Color32::from_rgb(0x17, 0x17, 0x1D))
@@ -753,6 +777,173 @@ impl eframe::App for LightforgeApp {
                         });
                 });
         }
+    }
+}
+
+/// Sonda os adaptadores gráficos ANTES da janela e devolve o primeiro que
+/// cria device + pipeline do egui de verdade: Vulkan primeiro, GLES de
+/// reserva (ordem e mensagem em renderizador.rs, com teste no host).
+///
+/// Por que não deixar o eframe escolher: com `VULKAN | GL` ele escolhe UM
+/// adaptador (o Vulkan vence o GL na ordenação do wgpu) e, se o
+/// `request_device` ou o pipeline falhar no driver velho, o erro sobe e
+/// nada tenta o outro backend — foi o preto-e-fecha do S8/Android 9.
+/// Limites pedidos são os do próprio adaptador (Vulkan) ou os downlevel
+/// do WebGL2 (GLES), nunca o `Limits::default()` do egui-wgpu, que um
+/// Mali antigo pode não alcançar e recusar o device inteiro por isso.
+fn sondar_renderizador() -> Result<eframe::egui_wgpu::WgpuSetupExisting, String> {
+    use crate::renderizador::BackendGrafico;
+    use eframe::egui_wgpu::wgpu;
+
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+        backends: wgpu::Backends::VULKAN | wgpu::Backends::GL,
+        flags: wgpu::InstanceFlags::from_build_config().with_env(),
+        backend_options: wgpu::BackendOptions::from_env_or_default(),
+        memory_budget_thresholds: wgpu::MemoryBudgetThresholds::default(),
+        display: None,
+    });
+    let adaptadores =
+        pollster::block_on(instance.enumerate_adapters(wgpu::Backends::VULKAN | wgpu::Backends::GL));
+    let backends: Vec<Option<BackendGrafico>> = adaptadores
+        .iter()
+        .map(|adaptador| match adaptador.get_info().backend {
+            wgpu::Backend::Vulkan => Some(BackendGrafico::Vulkan),
+            wgpu::Backend::Gl => Some(BackendGrafico::Gles),
+            _ => None,
+        })
+        .collect();
+    log::info!(
+        "Renderizador: {} adaptador(es) enumerado(s): {}",
+        adaptadores.len(),
+        adaptadores
+            .iter()
+            .map(|a| {
+                let info = a.get_info();
+                format!("{} ({:?})", info.name, info.backend)
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    // Move os adaptadores pra ordem de tentativa sem clonar (Adapter não
+    // é Clone): ordena pares (índice, adaptador) pela ordem pura testada.
+    let ordem = crate::renderizador::ordem_de_tentativa(&backends);
+    let mut por_indice: Vec<Option<wgpu::Adapter>> =
+        adaptadores.into_iter().map(Some).collect();
+    let mut tentativas: Vec<(BackendGrafico, String)> = Vec::new();
+    for indice in ordem {
+        let Some(adaptador) = por_indice[indice].take() else { continue };
+        let Some(backend) = backends[indice] else { continue };
+        let info = adaptador.get_info();
+        let limites_do_adaptador = adaptador.limits();
+        let base = if backend == BackendGrafico::Gles {
+            wgpu::Limits::downlevel_webgl2_defaults()
+        } else {
+            limites_do_adaptador.clone()
+        };
+        let descricao = wgpu::DeviceDescriptor {
+            label: Some("lightforge janela"),
+            required_limits: wgpu::Limits {
+                // A janela precisa caber na textura; 8192 é o teto do
+                // egui, preso ao que o adaptador realmente alcança.
+                max_texture_dimension_2d: limites_do_adaptador
+                    .max_texture_dimension_2d
+                    .min(8192),
+                ..base
+            },
+            ..Default::default()
+        };
+        let (device, queue) = match pollster::block_on(adaptador.request_device(&descricao)) {
+            Ok(par) => par,
+            Err(erro) => {
+                log::warn!(
+                    "Renderizador {} ({}) recusou o device: {erro}",
+                    backend.nome(),
+                    info.name
+                );
+                tentativas.push((backend, format!("{}: {erro}", info.name)));
+                continue;
+            }
+        };
+        // Erro de wgpu fora de escopo vira log, nunca panic: o handler
+        // padrão do wgpu panica e, com panic=abort, mataria o processo
+        // calado no meio do uso (mesma proteção do desktop).
+        device.on_uncaptured_error(std::sync::Arc::new(|erro| {
+            log::error!("wgpu (janela): {erro}");
+        }));
+        // Pipeline do egui de verdade, dentro de escopos de erro: device
+        // que abre mas não compila o pipeline (driver velho) reprova aqui
+        // e o próximo backend é tentado, em vez de preto na janela.
+        // Ordem igual ao desktop (window_gpu.rs): empilha OOM ->
+        // Internal -> Validation e popa na ordem reversa; pop fora de
+        // ordem panica no wgpu (com panic=abort, preto-e-fecha).
+        let escopo_oom = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let escopo_internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
+        let escopo_validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        drop(eframe::egui_wgpu::Renderer::new(
+            &device,
+            wgpu::TextureFormat::Rgba8Unorm,
+            eframe::egui_wgpu::RendererOptions::default(),
+        ));
+        let erro_pipeline = pollster::block_on(escopo_validation.pop())
+            .or_else(|| pollster::block_on(escopo_internal.pop()))
+            .or_else(|| pollster::block_on(escopo_oom.pop()));
+        if let Some(erro) = erro_pipeline {
+            log::warn!(
+                "Renderizador {} ({}) reprovou no pipeline do egui: {erro}",
+                backend.nome(),
+                info.name
+            );
+            tentativas.push((backend, format!("{}: pipeline recusado ({erro})", info.name)));
+            continue;
+        }
+        log::info!(
+            "Renderizador escolhido: {} em {} (driver {}).",
+            backend.nome(),
+            info.name,
+            info.driver
+        );
+        return Ok(eframe::egui_wgpu::WgpuSetupExisting {
+            instance,
+            adapter: adaptador,
+            device,
+            queue,
+        });
+    }
+    Err(crate::renderizador::mensagem_sem_renderizador(&tentativas))
+}
+
+/// Diálogo Java de erro fatal (pt-BR), pra quando nem a janela abre: não
+/// depende de renderizador nenhum e segura o processo até o usuário tocar
+/// em Fechar (a Activity conta a trava). Falha de JNI só entra no log — o
+/// relato já foi gravado por `registrar_queda` antes desta chamada.
+fn mostrar_erro_fatal(app: &AndroidApp, texto: &str) {
+    use jni::objects::{Global, JObject};
+    use jni::{jni_sig, jni_str, JValue};
+
+    // SAFETY: ponteiros do AndroidApp vivo durante a chamada (mesmo padrão
+    // de ler_insets_e_fonte); a Activity é emprestada, sem posse.
+    let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) };
+    let activity_global = app.activity_as_ptr() as jni::sys::jobject;
+    let resultado = vm.attach_current_thread(|env| -> jni::errors::Result<()> {
+        let chamada = (|| -> jni::errors::Result<()> {
+            // SAFETY: referência global válida enquanto o AndroidApp vive.
+            let activity = unsafe { env.as_cast_raw::<Global<JObject>>(&activity_global)? };
+            let texto_j = env.new_string(texto)?;
+            env.call_method(
+                &activity,
+                jni_str!("mostrarErroFatal"),
+                jni_sig!("(Ljava/lang/String;)V"),
+                &[JValue::Object(&texto_j)],
+            )?;
+            Ok(())
+        })();
+        if chamada.is_err() {
+            env.exception_clear();
+        }
+        chamada
+    });
+    if let Err(erro) = resultado {
+        log::warn!("Nao consegui mostrar o dialogo de erro fatal ({erro:?}); relato ja gravado.");
     }
 }
 

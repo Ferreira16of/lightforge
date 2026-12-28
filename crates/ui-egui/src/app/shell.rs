@@ -121,11 +121,16 @@ pub(super) fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     let safe = crate::mobile_shell::safe_insets(ui.ctx()).shrink(full);
     let plan = crate::mobile_shell::plan_for(ui.ctx());
     let nav_h = if plan.bottom_nav_visible { plan.bottom_nav_height_dp.max(56.0) } else { 0.0 };
-    if safe != full || nav_h > 0.0 {
+    // O dock de ações (Importar fotos + Câmera manual) tem altura
+    // reservada de verdade, acima da navegação inferior: o conteúdo
+    // nunca mora embaixo dele e a barra Java de segurança cobre o
+    // mesmo retângulo no Android.
+    let dock_h = crate::mobile_shell::action_dock_height(ui.ctx());
+    if safe != full || nav_h > 0.0 || dock_h > 0.0 {
         let chrome = crate::theme::Tokens::get(ui.ctx()).chrome;
         ui.painter().rect_filled(full, 0.0, chrome);
     }
-    let body_rect = egui::Rect::from_min_max(safe.min, egui::pos2(safe.right(), (safe.bottom() - nav_h).max(safe.top() + 1.0)));
+    let body_rect = egui::Rect::from_min_max(safe.min, egui::pos2(safe.right(), (safe.bottom() - nav_h - dock_h).max(safe.top() + 1.0)));
     let mut body_ui = ui.new_child(egui::UiBuilder::new().id_salt("lightforge-shell-body").max_rect(body_rect));
     let ui = &mut body_ui;
     AppShell::new(WindowKey::main())
@@ -165,6 +170,12 @@ pub(super) fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
             egui::CentralPanel::default().frame(egui::Frame::NONE.fill(chrome)).show(ui, |ui| crate::docking::show(app, ui));
         })
         .show(ui, app);
+    if dock_h > 0.0 {
+        let dock_rect = egui::Rect::from_min_max(egui::pos2(safe.left(), safe.bottom() - nav_h - dock_h), egui::pos2(safe.right(), safe.bottom() - nav_h));
+        let mut dock_ui = ui.new_child(egui::UiBuilder::new().id_salt("lightforge-action-dock-host").max_rect(dock_rect));
+        dock_ui.set_clip_rect(dock_rect);
+        crate::panels::strip::show_action_dock(app, &mut dock_ui);
+    }
     if nav_h > 0.0 {
         let nav_rect = egui::Rect::from_min_max(egui::pos2(safe.left(), safe.bottom() - nav_h), safe.max);
         let mut nav_ui = ui.new_child(egui::UiBuilder::new().id_salt("lightforge-bottom-nav-host").max_rect(nav_rect));

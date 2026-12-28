@@ -40,4 +40,7 @@ lightcraft-ui-egui = { workspace = true }
 android-activity = { version = "0.6", features = ["native-activity"] }
 # Mesma versao que o android-activity ja traz no Cargo.lock.
 jni = "0.22"
+# Sonda de renderizador antes da janela (host.rs): espera adapter/device
+# do wgpu fora do event loop, igual ao probe do desktop (window_gpu.rs).
+pollster = { workspace = true }
 winit = { version = "0.30", default-features = false, features = ["android-native-activity"] }

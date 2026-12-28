@@ -194,6 +194,13 @@ pub(crate) fn welcome_opening(page: usize, opening: &str, keys: Option<&str>, ho
 /// The first-run tour: one page at a time, Back / Skip / Next under it. `close` is set when the
 /// tour is finished (Next on the last page) or skipped.
 fn welcome_body(app: &LightcraftApp, ui: &mut egui::Ui, t: &Tokens, page: &mut usize, close: &mut bool) {
+    // Celular: o Bem-vindo desenhado do Lightforge (marca, hierarquia,
+    // botões de 52dp). A lógica do tour — páginas, voltar/pular/próximo,
+    // fechar — é exatamente a mesma; só o desenho muda.
+    if crate::mobile_shell::action_dock_height(ui.ctx()) > 0.0 {
+        welcome_body_mobile(app, ui, t, page, close);
+        return;
+    }
     let space = craft::ui::runtime::env::Env::of(ui).tokens.space;
     let host = WelcomeHost::current();
     let pages = welcome_pages(host);
@@ -250,6 +257,159 @@ fn welcome_body(app: &LightcraftApp, ui: &mut egui::Ui, t: &Tokens, page: &mut u
             }
         }
     });
+}
+
+/// O Bem-vindo em janela de celular: placa da bigorna e página atual no
+/// topo, título grande, texto legível, o "onde fica" numa caixa quente
+/// com fio laranja, progresso em pílula e botões de 52dp com o
+/// Próximo laranja forja levando a largura que sobra. Nada cortado em
+/// 360dp, nada lavado: contraste de verdade em cada linha.
+fn welcome_body_mobile(app: &LightcraftApp, ui: &mut egui::Ui, t: &Tokens, page: &mut usize, close: &mut bool) {
+    use crate::mobile_shell as forge;
+    // O desenho mobile é o do Lightforge: tour Android sempre (sem
+    // página desktop, sem atalho, sem nome LightCraft), mesmo no
+    // harness headless que roda em host desktop.
+    let host = WelcomeHost::Android;
+    let pages = welcome_pages(host);
+    let last = pages.len() - 1;
+    *page = (*page).min(last);
+    let (title, text, opening) = welcome_page(host, *page);
+    let mac = ui.ctx().os() == egui::os::OperatingSystem::Mac;
+    let keys = (host != WelcomeHost::Android)
+        .then(|| welcome_page_command(*page))
+        .flatten()
+        .and_then(|id| crate::shortcuts::shortcut_of(&app.ui.settings.keymap, id))
+        .map(|sc| crate::menus::menubar::shortcut_text(sc, mac));
+    let opening = welcome_opening(*page, opening, keys.as_deref(), host);
+    let tela = crate::mobile_shell::safe_insets(ui.ctx()).shrink(ui.ctx().content_rect());
+    ui.set_max_width(ui.available_width().min((tela.width() - 88.0).max(240.0)));
+    ui.spacing_mut().item_spacing.y = 0.0;
+    // Marca + onde estou no tour.
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 12.0;
+        let (plate, _) = ui.allocate_exact_size(egui::vec2(44.0, 44.0), egui::Sense::hover());
+        forge::paint_brand_plate(ui.painter(), plate);
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.add_space(4.0);
+            ui.label(egui::RichText::new("LIGHTFORGE").font(t.semibold(12.5)).color(forge::FORGE_AMBER));
+            ui.label(
+                egui::RichText::new(format!("{} {} {}", *page + 1, crate::i18n::tr("of"), pages.len()))
+                    .font(t.semibold(11.0))
+                    .color(forge::FORGE_INK_DIM),
+            );
+        });
+    });
+    ui.add_space(22.0);
+    ui.label(egui::RichText::new(crate::i18n::tr(title)).font(t.semibold(24.0)).color(forge::FORGE_INK));
+    ui.add_space(10.0);
+    ui.label(egui::RichText::new(crate::i18n::tr(text)).font(t.font(15.0)).color(forge::FORGE_INK_DIM));
+    ui.add_space(18.0);
+    // Onde fica: caixa quente com fio laranja à esquerda. Largura
+    // presa à tela menos margens/padding: o framework oferece mais
+    // que o corpo e o diálogo vazava até a borda direita.
+    let width = ui.available_width();
+    let mut job = egui::text::LayoutJob::simple(opening.clone(), t.semibold(13.5), forge::FORGE_INK, width - 36.0);
+    job.halign = egui::Align::LEFT;
+    let galley = ui.painter().layout_job(job);
+    let box_h = galley.size().y + 24.0;
+    let (box_rect, _) = ui.allocate_exact_size(egui::vec2(width, box_h), egui::Sense::hover());
+    ui.painter().rect_filled(box_rect, 12.0, egui::Color32::from_rgb(0x1D, 0x16, 0x10));
+    ui.painter().rect_stroke(box_rect, 12.0, egui::Stroke::new(1.0, forge::FORGE_STROKE), egui::StrokeKind::Inside);
+    ui.painter().rect_filled(
+        egui::Rect::from_min_size(box_rect.min + egui::vec2(0.0, 10.0), egui::vec2(3.0, box_h - 20.0)),
+        1.5,
+        forge::FORGE_ORANGE,
+    );
+    ui.painter().galley(box_rect.min + egui::vec2(18.0, 12.0), galley, forge::FORGE_INK);
+    ui.add_space(22.0);
+    // Progresso: pílula laranja na página atual, pontos quietos nas outras.
+    let (dots, _) = ui.allocate_exact_size(egui::vec2(width, 8.0), egui::Sense::hover());
+    let total_w = pages.len() as f32 * 8.0 + 14.0;
+    let mut x = dots.center().x - total_w / 2.0;
+    for i in 0..pages.len() {
+        if i == *page {
+            ui.painter().rect_filled(egui::Rect::from_min_size(egui::pos2(x, dots.center().y - 3.0), egui::vec2(22.0, 6.0)), 3.0, forge::FORGE_ORANGE);
+            x += 30.0;
+        } else {
+            ui.painter().circle_filled(egui::pos2(x + 3.0, dots.center().y), 3.0, egui::Color32::from_rgb(0x5A, 0x4C, 0x3E));
+            x += 14.0;
+        }
+    }
+    ui.add_space(22.0);
+    // Voltar / Pular / Próximo: 52dp de altura, o primário flexível.
+    let gap = 10.0;
+    // Proporcionais ao corpo: com fontScale/zoom o corpo encolhe e
+    // larguras fixas vazavam pra fora do diálogo (360dp).
+    let back_w = (width * 0.29).min(84.0);
+    let skip_w = (width * 0.25).min(72.0);
+    let next_w = (width - back_w - skip_w - gap * 2.0).max(48.0);
+    let (row, _) = ui.allocate_exact_size(egui::vec2(width, 52.0), egui::Sense::hover());
+    let back_rect = egui::Rect::from_min_size(row.min, egui::vec2(back_w, 52.0));
+    let skip_rect = egui::Rect::from_min_size(row.min + egui::vec2(back_w + gap, 0.0), egui::vec2(skip_w, 52.0));
+    let next_rect = egui::Rect::from_min_size(row.min + egui::vec2(back_w + skip_w + gap * 2.0, 0.0), egui::vec2(next_w, 52.0));
+    if welcome_button(ui, t, back_rect, "button:welcomeBack", crate::i18n::tr("Back"), WelcomeButton::Secondary, *page > 0) {
+        *page -= 1;
+    }
+    if welcome_button(ui, t, skip_rect, "button:welcomeSkip", crate::i18n::tr("Skip"), WelcomeButton::Ghost, true) {
+        *close = true;
+    }
+    let next_label = if *page == last { crate::i18n::tr(WELCOME_START) } else { crate::i18n::tr(WELCOME_NEXT) };
+    if welcome_button(ui, t, next_rect, "button:welcomeNext", next_label, WelcomeButton::Primary, true) {
+        if *page == last {
+            *close = true;
+        } else {
+            *page += 1;
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum WelcomeButton {
+    Primary,
+    Secondary,
+    Ghost,
+}
+
+/// Um botão do Bem-vindo mobile, pintado na marca com os mesmos ids de
+/// automação do desenho desktop.
+fn welcome_button(
+    ui: &mut egui::Ui,
+    t: &Tokens,
+    rect: egui::Rect,
+    id: &str,
+    label: &str,
+    kind: WelcomeButton,
+    enabled: bool,
+) -> bool {
+    use crate::mobile_shell as forge;
+    let sense = if enabled { egui::Sense::click() } else { egui::Sense::hover() };
+    let response = ui.interact(rect, egui::Id::unique(id), sense);
+    if !ui.is_sizing_pass() && !craft::ui::runtime::measure::active(ui.ctx()) {
+        crate::widgets::register_response(id, rect, &response);
+    }
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Button, enabled, label));
+    let pressed = enabled && response.is_pointer_button_down_on();
+    let (fill, ink) = match (kind, enabled, pressed) {
+        (WelcomeButton::Primary, _, true) => (egui::Color32::from_rgb(0xD3, 0x54, 0x00), forge::FORGE_ON_ORANGE),
+        (WelcomeButton::Primary, _, false) => (forge::FORGE_ORANGE, forge::FORGE_ON_ORANGE),
+        (WelcomeButton::Secondary, true, true) => (egui::Color32::from_rgb(0x33, 0x28, 0x1D), forge::FORGE_INK),
+        (WelcomeButton::Secondary, true, false) => (forge::FORGE_PLATE, forge::FORGE_INK),
+        (WelcomeButton::Secondary, false, _) => (egui::Color32::from_rgb(0x1A, 0x15, 0x11), egui::Color32::from_rgb(0x6E, 0x60, 0x52)),
+        (WelcomeButton::Ghost, _, _) => (egui::Color32::TRANSPARENT, forge::FORGE_INK_DIM),
+    };
+    if fill != egui::Color32::TRANSPARENT {
+        ui.painter().rect_filled(rect, 14.0, fill);
+    }
+    if kind == WelcomeButton::Secondary && enabled {
+        ui.painter().rect_stroke(rect, 14.0, egui::Stroke::new(1.0, forge::FORGE_STROKE), egui::StrokeKind::Inside);
+    }
+    if response.has_focus() {
+        ui.painter().rect_stroke(rect.expand(2.0), 16.0, egui::Stroke::new(2.0, forge::FORGE_AMBER), egui::StrokeKind::Outside);
+    }
+    let galley = ui.painter().layout_no_wrap(label.to_string(), t.semibold(15.0), ink);
+    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, ink);
+    enabled && response.clicked()
 }
 
 /// The framework dialog of each kind of dialog: its id names its layer, its placement and its footer, so the
@@ -584,7 +744,48 @@ fn shell(app: &mut LightcraftApp, host: &mut egui::Ui, blocked: bool) {
     let mut raw_blocked = blocked || held || crate::panels::library_problem::blocks_dialog_input(app);
     let real = !host.is_sizing_pass() && !craft::ui::runtime::measure::active(&ctx);
     let t = Tokens::get(&ctx);
-    let screen = ctx.content_rect();
+    // No celular, o diálogo mora dentro da safe area (barra de status,
+    // gesto de navegação, recorte): sem isto ele encostava nas bordas
+    // do aparelho e o texto cortava na direita (Pixel 8, v8).
+    let screen = crate::mobile_shell::safe_insets(&ctx).shrink(ctx.content_rect());
+    // Bem-vindo no celular: modal próprio centrado, largura da tela
+    // menos 32dp. O diálogo do framework fixa 396dp e vazava da tela
+    // em 360dp (e encostava na direita em 411dp).
+    if crate::mobile_shell::action_dock_height(&ctx) > 0.0
+        && let Dialog::Welcome { page } = &mut dlg
+    {
+        if real {
+            egui::Area::new(egui::Id::unique("dialog-dim")).order(egui::Order::Middle).fixed_pos(ctx.content_rect().min).interactable(false).show(&ctx, |ui| {
+                ui.painter().rect_filled(ctx.content_rect(), 0.0, egui::Color32::from_black_alpha(170));
+            });
+        }
+        let mut close = false;
+        let largura = (screen.width() - 32.0).clamp(280.0, 430.0);
+        let area = egui::Area::new(egui::Id::unique("lightforge-welcome-mobile"))
+            .order(egui::Order::Foreground)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(&ctx, |ui| {
+                egui::Frame::new()
+                    .fill(egui::Color32::from_rgb(0x17, 0x13, 0x0F))
+                    .stroke(egui::Stroke::new(1.0, crate::mobile_shell::FORGE_STROKE))
+                    .corner_radius(20.0)
+                    .inner_margin(egui::Margin::same(22))
+                    .show(ui, |ui| {
+                        ui.set_width(largura - 44.0);
+                        welcome_body_mobile(app, ui, &t, page, &mut close);
+                    });
+            });
+        if real {
+            crate::widgets::register_response("dialog:window", area.response.rect, &area.response);
+        }
+        settle_dialog(app, &ctx, dlg, Closing {
+            at_start: &at_start, informational: true, ok_at: None, copy_at: None,
+            trash_at: None, confirm: false, close, raw_blocked, blocked,
+            window: area.response.rect, title_bar: None, popup_was_open: false,
+            closed: None, picked: None,
+        });
+        return;
+    }
     let title_bar = title_bar_band(app);
     let title = dialog_title(app, &dlg);
     // The import review can be resized (its photo grid takes the room).
@@ -626,7 +827,11 @@ fn shell(app: &mut LightcraftApp, host: &mut egui::Ui, blocked: bool) {
     let widest_id = id.with("widest");
     let widest = if settings { ctx.data(|d| d.get_temp::<f32>(widest_id)).unwrap_or(0.0).min(screen.width() * 0.9) } else { 0.0 };
     // (the body's width: the dialog's padding comes on top of it)
-    let room = screen.width() - 2.0 * DIALOG_SCREEN_MARGIN - DIALOG_PADDING;
+    // No celular o respiro interno do diálogo é maior (24dp por lado):
+    // contar só 16 no total fazia o corpo nascer mais largo que a tela
+    // e o texto do Bem-vindo cortava na direita (Pixel 8, v8).
+    let padding = if crate::mobile_shell::action_dock_height(&ctx) > 0.0 { 64.0 } else { DIALOG_PADDING };
+    let room = screen.width() - 2.0 * DIALOG_SCREEN_MARGIN - padding;
     let width = dialog_width(&dlg).min(room).max(widest).max(1.0);
     // As the old window did, the dialog starts at its width and grows to what its content needs, never to the
     // window's: a field that fills the width it is given fills the dialog's.
@@ -687,9 +892,12 @@ fn shell(app: &mut LightcraftApp, host: &mut egui::Ui, blocked: bool) {
     }
     // Every dialog may take the window less its margins (#781), as the old window did, rather than the framework's
     // share of it: Settings' pages and the Print layout are as wide as they were.
+    // Celular: margem de 16dp por lado no teto do framework (12
+    // deixava o Bem-vindo encostado na direita, 408/411).
+    let margem = if crate::mobile_shell::action_dock_height(&ctx) > 0.0 { 12.0 } else { DIALOG_SCREEN_MARGIN };
     let share = craft::ui::contract::overlay::ViewportShare::new(
-        (1.0 - 2.0 * DIALOG_SCREEN_MARGIN / screen.width().max(1.0)).clamp(0.5, 1.0),
-        (1.0 - 2.0 * DIALOG_SCREEN_MARGIN / screen.height().max(1.0)).clamp(0.5, 1.0),
+        (1.0 - 2.0 * margem / screen.width().max(1.0)).clamp(0.5, 1.0),
+        (1.0 - 2.0 * margem / screen.height().max(1.0)).clamp(0.5, 1.0),
     );
     // The app dims the window under the dialog itself ("dialog-dim" above), leaving the integrated title bar lit like a
     // macOS sheet: the framework's own scrim would dim the bar too.
@@ -702,8 +910,19 @@ fn shell(app: &mut LightcraftApp, host: &mut egui::Ui, blocked: bool) {
     if import {
         dialog = dialog.resizable(true).overlay(|overlay| overlay.size(egui::vec2(crate::import::DIALOG_SIZE[0], crate::import::DIALOG_SIZE[1])));
     }
+    if crate::mobile_shell::action_dock_height(&ctx) > 0.0 && !import {
+        // Celular: largura explícita com margem de 16dp por lado; o
+        // teto por share deixava o diálogo encostado na direita.
+        let w = (screen.width() - 32.0).max(280.0);
+        dialog = dialog.overlay(|overlay| overlay.size(egui::vec2(w, (screen.height() * 0.72).max(320.0))));
+    }
     if settings {
         dialog = dialog.first_place(egui::pos2(screen.center().x, screen.top() + top), egui::Align2::CENTER_TOP);
+    }
+    if crate::mobile_shell::action_dock_height(&ctx) > 0.0 && !settings {
+        // Celular: centrado na safe area (a colocação padrão encostava
+        // o diálogo na direita, borda fora da tela).
+        dialog = dialog.first_place(screen.center(), egui::Align2::CENTER_CENTER);
     }
     // A covered dialog takes no keys: its focused field must not read the Escape or the typing meant for what covers it.
     let withheld: Vec<egui::Event> = if raw_blocked {
