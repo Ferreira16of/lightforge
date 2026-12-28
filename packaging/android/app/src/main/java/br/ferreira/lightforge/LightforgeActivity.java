@@ -1,6 +1,7 @@
 package br.ferreira.lightforge;
 
 import android.Manifest;
+import android.app.AlertDialog;
 import android.app.NativeActivity;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
@@ -9,6 +10,9 @@ import android.content.ContentValues;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.media.MediaScannerConnection;
 import android.net.Uri;
 import android.os.Build;
@@ -16,6 +20,14 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
+import android.util.Log;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.Toast;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -41,6 +53,15 @@ import java.util.concurrent.atomic.AtomicReference;
  * deduplica por hash e escreve o pt-BR acionável é o Rust
  * (apps/lightcraft-android/src/biblioteca.rs + ponte_android.rs).
  *
+ * Rede de segurança permanente (aparelho real, 2026-12-28: tela preta do
+ * egui = importar inacessível): barra Java flutuante "Importar fotos" ao
+ * lado de "Câmera manual", sobre a surface nativa, visível mesmo se o egui
+ * não desenhar nenhum frame. O toque abre o picker aqui no Java; o
+ * resultado vai para a ponte Rust, que copia para a biblioteca copy-in em
+ * thread própria (sem depender do frame do egui drenar fila) e devolve o
+ * resumo para {@link #mostrarResultadoImportacao(String)} mostrar em
+ * diálogo pt-BR. Share intent segue o mesmo caminho.
+ *
  * Permissões: nenhuma para picker/share. WRITE_EXTERNAL_STORAGE só até o
  * API 28 (exportar para a galeria em Android antigo); do 29 em diante é
  * MediaStore sem permissão. Nada de READ_MEDIA_IMAGES.
@@ -55,11 +76,23 @@ public class LightforgeActivity extends NativeActivity {
     // Exportação antiga (API <= 28) aguardando a permissão do usuário.
     private String[] exportacaoPendente;
 
+    // Rede de segurança Java (ver doc da classe). A barra vive sobre a
+    // surface do NativeActivity; resultadoPendente segura o diálogo até o
+    // onResume (share com o app fechado chega antes da janela retomar).
+    private View barraSeguranca;
+    private Button botaoImportar;
+    private boolean seletorAberto;
+    private boolean retomada;
+    private String resultadoPendente;
+
     // ---- Rust -> Java (chamados via JNI pela ponte) ----
 
     /** Abre o photo picker do sistema (API 33+) ou o seletor de documentos. */
     public void abrirSeletorFotos() {
         runOnUiThread(() -> {
+            if (seletorAberto) {
+                return; // toque duplo / egui + barra Java: um picker só
+            }
             Intent intent;
             if (Build.VERSION.SDK_INT >= 33) {
                 // Photo picker: sem permissão nenhuma, só o que o usuário tocar.
@@ -82,9 +115,15 @@ public class LightforgeActivity extends NativeActivity {
                         | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
             }
             try {
+                seletorAberto = true;
+                atualizarBotaoImportar();
                 startActivityForResult(intent, PEDIDO_SELETOR);
-            } catch (ActivityNotFoundException e) {
-                nativeMensagem("ponte-indisponivel", "seletor de fotos");
+            } catch (RuntimeException e) { // inclui ActivityNotFoundException
+                seletorAberto = false;
+                atualizarBotaoImportar();
+                mostrarToast("Não encontrei o seletor de fotos neste aparelho. "
+                        + "Abra a galeria, compartilhe a foto e escolha o Lightforge.", true);
+                avisarNativoSeguro("ponte-indisponivel", "seletor de fotos");
             }
         });
     }
@@ -96,9 +135,13 @@ public class LightforgeActivity extends NativeActivity {
                 startActivityForResult(
                         new Intent(this, CameraManualActivity.class), PEDIDO_CAMERA);
             } catch (ActivityNotFoundException e) {
-                nativeCameraResultado(new String[0], "sem-camera", "");
+                mostrarToast("Não consegui abrir a câmera manual neste aparelho. "
+                        + "Use Importar fotos para trazer uma foto da galeria.", true);
+                avisarCameraSeguro(new String[0], "sem-camera", "");
             } catch (RuntimeException e) {
-                nativeCameraResultado(new String[0], "erro-captura", String.valueOf(e.getMessage()));
+                mostrarToast("Não consegui abrir a câmera manual neste aparelho. "
+                        + "Use Importar fotos para trazer uma foto da galeria.", true);
+                avisarCameraSeguro(new String[0], "erro-captura", String.valueOf(e.getMessage()));
             }
         });
     }
@@ -112,8 +155,10 @@ public class LightforgeActivity extends NativeActivity {
             intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             try {
                 startActivityForResult(intent, PEDIDO_BACKUP);
-            } catch (ActivityNotFoundException e) {
-                nativeMensagem("ponte-indisponivel", "seletor de backup");
+            } catch (RuntimeException e) { // inclui ActivityNotFoundException
+                mostrarToast("Não encontrei o seletor de arquivos neste aparelho "
+                        + "para restaurar o backup.", true);
+                avisarNativoSeguro("ponte-indisponivel", "seletor de backup");
             }
         });
     }
@@ -271,6 +316,178 @@ public class LightforgeActivity extends NativeActivity {
         return new String[]{resultado.get(), nome};
     }
 
+    // ---- rede de segurança Java: importar visível sem o egui ----
+
+    /**
+     * Barra flutuante permanente sobre a surface nativa, no canto onde o
+     * egui põe "Câmera manual" (inferior direito, acima da barra de abas):
+     * "Importar fotos" à esquerda dela, os dois em Java. Se o egui desenhar,
+     * o botão Java da câmera cobre o dele (mesmo rótulo, mesma ação) e nada
+     * duplica na tela; se o egui ficar preto, os dois continuam tocáveis.
+     * Falha ao montar a barra nunca derruba a Activity.
+     */
+    private void instalarBarraSeguranca() {
+        try {
+            LinearLayout barra = new LinearLayout(this);
+            barra.setOrientation(LinearLayout.HORIZONTAL);
+            barra.setGravity(Gravity.CENTER_VERTICAL);
+            barra.setPadding(dp(6), dp(6), dp(6), dp(6));
+            GradientDrawable fundo = new GradientDrawable();
+            fundo.setColor(0xE617130E); // carvão da marca, quase opaco
+            fundo.setCornerRadius(dp(20));
+            fundo.setStroke(dp(1), 0xFF3A2E22);
+            barra.setBackground(fundo);
+            barra.setElevation(dp(8));
+
+            botaoImportar = botaoSeguranca("Importar fotos", 0xFFFF6A00, 0xFFD35400, 0xFF17130E);
+            botaoImportar.setTypeface(Typeface.DEFAULT_BOLD);
+            botaoImportar.setContentDescription("Importar fotos da galeria");
+            botaoImportar.setOnClickListener(v -> abrirSeletorFotos());
+            Button botaoCamera = botaoSeguranca("Câmera manual", 0xFF2A2118, 0xFF3A2E22, 0xFFE8E0D4);
+            botaoCamera.setContentDescription("Abrir a câmera manual");
+            botaoCamera.setOnClickListener(v -> abrirCameraManual());
+
+            // Largura livre com mínimo: fontScale grande expande a barra
+            // em vez de cortar o rótulo.
+            botaoImportar.setMinWidth(dp(148));
+            barra.addView(botaoImportar, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(56)));
+            botaoCamera.setMinWidth(dp(132));
+            LinearLayout.LayoutParams paramsCamera = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(56));
+            paramsCamera.leftMargin = dp(8);
+            barra.addView(botaoCamera, paramsCamera);
+
+            // 76dp = altura acima da barra de abas do egui (host.rs); mais a
+            // barra de navegação do sistema, lida ao vivo (gestos/botões).
+            FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            params.gravity = Gravity.BOTTOM | Gravity.RIGHT; // mesmo canto do botão egui
+            params.rightMargin = dp(12);
+            params.bottomMargin = dp(76) + alturaBarraNavegacao();
+            barra.setOnApplyWindowInsetsListener((v, insets) -> {
+                ViewGroup.LayoutParams atual = v.getLayoutParams();
+                if (atual instanceof FrameLayout.LayoutParams) {
+                    FrameLayout.LayoutParams fl = (FrameLayout.LayoutParams) atual;
+                    fl.bottomMargin = dp(76) + insets.getSystemWindowInsetBottom();
+                    v.setLayoutParams(fl);
+                }
+                return insets; // não consome: a surface/egui também precisa
+            });
+            addContentView(barra, params);
+            barraSeguranca = barra;
+            barra.bringToFront();
+        } catch (RuntimeException e) {
+            Log.e("Lightforge", "barra de segurança não montou", e);
+        }
+    }
+
+    private Button botaoSeguranca(String rotulo, int fundo, int fundoPressionado, int texto) {
+        Button b = new Button(this);
+        b.setText(rotulo);
+        b.setAllCaps(false);
+        b.setTextSize(15);
+        b.setTextColor(texto);
+        b.setMinHeight(dp(56));
+        b.setPadding(dp(12), 0, dp(12), 0);
+        StateListDrawable estados = new StateListDrawable();
+        estados.addState(new int[]{android.R.attr.state_pressed}, fundoBotao(fundoPressionado));
+        estados.addState(new int[]{}, fundoBotao(fundo));
+        b.setBackground(estados);
+        return b;
+    }
+
+    private GradientDrawable fundoBotao(int cor) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(cor);
+        d.setCornerRadius(dp(14));
+        return d;
+    }
+
+    private int alturaBarraNavegacao() {
+        int id = getResources().getIdentifier(
+                "navigation_bar_height", "dimen", "android");
+        return id == 0 ? 0 : getResources().getDimensionPixelSize(id);
+    }
+
+    private int dp(int valor) {
+        return Math.round(valor * getResources().getDisplayMetrics().density);
+    }
+
+    private void atualizarBotaoImportar() {
+        if (botaoImportar == null) {
+            return;
+        }
+        botaoImportar.setEnabled(!seletorAberto);
+        botaoImportar.setText(seletorAberto ? "Abrindo…" : "Importar fotos");
+    }
+
+    /**
+     * Resultado da importação vindo da ponte Rust (picker/share), já em
+     * pt-BR com quantas importaram/duplicaram/falharam. Diálogo, não só
+     * toast: com a tela do egui preta, ninguém pode perder esse aviso.
+     * Chamado de thread do Rust; seguro antes do onResume (guarda e mostra
+     * ao retomar) e com a Activity morrendo (cai para toast).
+     */
+    public void mostrarResultadoImportacao(String texto) {
+        if (texto == null || texto.isEmpty()) {
+            return;
+        }
+        runOnUiThread(() -> {
+            seletorAberto = false;
+            atualizarBotaoImportar();
+            if (isFinishing() || isDestroyed()) {
+                mostrarToast(texto, true);
+            } else if (!retomada) {
+                resultadoPendente = texto;
+            } else {
+                mostrarDialogoResultado(texto);
+            }
+        });
+    }
+
+    private void mostrarDialogoResultado(String texto) {
+        try {
+            new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                    .setTitle("Importação de fotos")
+                    .setMessage(texto)
+                    .setPositiveButton("Entendi", null)
+                    .show();
+        } catch (RuntimeException e) {
+            mostrarToast(texto, true);
+        }
+    }
+
+    private void mostrarToast(String texto, boolean longo) {
+        runOnUiThread(() -> {
+            try {
+                Toast.makeText(getApplicationContext(), texto,
+                        longo ? Toast.LENGTH_LONG : Toast.LENGTH_SHORT).show();
+            } catch (RuntimeException ignorado) {
+                // Toast é o último recurso; se nem ele vai, nada a fazer aqui.
+            }
+        });
+    }
+
+    // Chamadas nativas que não podem derrubar a Activity se o símbolo da
+    // ponte sumir (versão desencontrada): o usuário vê o aviso em pt-BR e
+    // a barra continua viva, em vez de crash ao voltar do picker/share.
+    private void avisarNativoSeguro(String codigo, String detalhe) {
+        try {
+            nativeMensagem(codigo, detalhe);
+        } catch (UnsatisfiedLinkError | RuntimeException ignorado) {
+            // O toast/dialogo Java já contou o que houve.
+        }
+    }
+
+    private void avisarCameraSeguro(String[] caminhos, String codigo, String detalhe) {
+        try {
+            nativeCameraResultado(caminhos, codigo, detalhe);
+        } catch (UnsatisfiedLinkError | RuntimeException ignorado) {
+            // O toast Java já contou o que houve.
+        }
+    }
+
     // ---- Android -> Rust (callbacks nativos) ----
 
     private native void nativeIntent(String acao, String tipo, String[] uris);
@@ -286,7 +503,29 @@ public class LightforgeActivity extends NativeActivity {
     @Override
     protected void onCreate(Bundle estado) {
         super.onCreate(estado); // NativeActivity carrega o .so aqui
+        instalarBarraSeguranca(); // sobre a surface: visível mesmo sem egui
         entregarIntent(getIntent());
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        retomada = true;
+        if (barraSeguranca != null) {
+            barraSeguranca.setVisibility(View.VISIBLE);
+            barraSeguranca.bringToFront();
+        }
+        if (resultadoPendente != null) {
+            String texto = resultadoPendente;
+            resultadoPendente = null;
+            mostrarDialogoResultado(texto);
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        retomada = false;
+        super.onPause();
     }
 
     @Override
@@ -306,8 +545,10 @@ public class LightforgeActivity extends NativeActivity {
             return; // abertura normal pelo ícone: não é importação
         }
         if (ACAO_IMPORTAR.equals(acao)) {
-            // Atalho "Importar da galeria" (long-press no ícone / share target).
-            nativeMensagem("abrir-seletor", "");
+            // Atalho "Importar da galeria" (long-press no ícone / share
+            // target): abre o picker direto no Java, sem depender de o
+            // Rust/egui responder primeiro. O resultado volta pela ponte.
+            abrirSeletorFotos();
             return;
         }
         List<String> uris = new ArrayList<>();
@@ -343,9 +584,25 @@ public class LightforgeActivity extends NativeActivity {
                 && !uris.contains(intent.getData().toString())) {
             uris.add(intent.getData().toString());
         }
+        // Feedback imediato no Java (o diálogo com o resultado vem da
+        // ponte); share continua entrando pela classificação do Rust.
+        if (uris.isEmpty()) {
+            mostrarToast("Nenhuma foto chegou ao Lightforge. Compartilhe a foto "
+                    + "(não o link) ou toque em Importar fotos.", true);
+        } else {
+            mostrarToast(uris.size() == 1
+                    ? "Importando a foto compartilhada…"
+                    : "Importando " + uris.size() + " fotos compartilhadas…", false);
+        }
         // Lista vazia também vai: share de texto/link vira erro acionável no
         // Rust, nunca silêncio (bug do JPG arrastado, versão Android).
-        nativeIntent(acao, intent.getType(), uris.toArray(new String[0]));
+        try {
+            nativeIntent(acao, intent.getType(), uris.toArray(new String[0]));
+        } catch (UnsatisfiedLinkError | RuntimeException e) {
+            mostrarToast("Não consegui importar agora: a parte interna do "
+                    + "Lightforge não respondeu. Feche e abra o app de novo e "
+                    + "toque em Importar fotos.", true);
+        }
     }
 
     @SuppressWarnings("deprecation")
@@ -374,25 +631,46 @@ public class LightforgeActivity extends NativeActivity {
                     : dados.getStringExtra(CameraManualActivity.EXTRA_CODIGO);
             String detalhe = dados == null ? null
                     : dados.getStringExtra(CameraManualActivity.EXTRA_DETALHE);
-            nativeCameraResultado(
-                    caminhos == null ? new String[0] : caminhos,
+            String[] fotos = caminhos == null ? new String[0] : caminhos;
+            if (fotos.length > 0) {
+                mostrarToast(fotos.length == 1
+                        ? "Foto da câmera recebida, guardando na biblioteca…"
+                        : fotos.length + " fotos da câmera recebidas, guardando na biblioteca…",
+                        false);
+            } else if (!"cancelado".equals(codigo)) {
+                mostrarToast("A câmera manual não entregou foto. "
+                        + "Tente de novo ou toque em Importar fotos.", true);
+            }
+            avisarCameraSeguro(fotos,
                     codigo == null ? "cancelado" : codigo,
                     detalhe == null ? "" : detalhe);
             return;
         }
         if (pedido == PEDIDO_BACKUP) {
-            if (resultado != RESULT_OK || dados == null || dados.getData() == null) {
-                nativeBackupResultado("", true);
-            } else {
-                nativeBackupResultado(dados.getData().toString(), false);
+            try {
+                if (resultado != RESULT_OK || dados == null || dados.getData() == null) {
+                    nativeBackupResultado("", true);
+                } else {
+                    nativeBackupResultado(dados.getData().toString(), false);
+                }
+            } catch (UnsatisfiedLinkError | RuntimeException e) {
+                mostrarToast("Não consegui restaurar o backup agora: a parte "
+                        + "interna do Lightforge não respondeu. Feche e abra o app de novo.", true);
             }
             return;
         }
         if (pedido != PEDIDO_SELETOR) {
             return;
         }
+        seletorAberto = false;
+        atualizarBotaoImportar();
         if (resultado != RESULT_OK || dados == null) {
-            nativeSeletorResultado(new String[0], true);
+            mostrarToast("Importação cancelada — nenhuma foto foi escolhida.", false);
+            try {
+                nativeSeletorResultado(new String[0], true);
+            } catch (UnsatisfiedLinkError | RuntimeException ignorado) {
+                // Cancelamento já avisado no toast; nada a importar.
+            }
             return;
         }
         List<String> uris = new ArrayList<>();
@@ -417,7 +695,21 @@ public class LightforgeActivity extends NativeActivity {
                 // para o sandbox é o que importa (copy-in).
             }
         }
-        nativeSeletorResultado(uris.toArray(new String[0]), false);
+        // Feedback imediato; o diálogo final (quantas importaram/falharam)
+        // vem da ponte via mostrarResultadoImportacao, sem depender do egui.
+        if (!uris.isEmpty()) {
+            mostrarToast(uris.size() == 1
+                    ? "Importando 1 foto…"
+                    : "Importando " + uris.size() + " fotos…", false);
+        }
+        try {
+            nativeSeletorResultado(uris.toArray(new String[0]), false);
+        } catch (UnsatisfiedLinkError | RuntimeException e) {
+            mostrarResultadoImportacao("Não consegui importar agora: a parte "
+                    + "interna do Lightforge não respondeu, então nenhuma foto "
+                    + "foi guardada. Feche e abra o app de novo e toque em "
+                    + "Importar fotos.");
+        }
     }
 
     @Override
@@ -432,7 +724,7 @@ public class LightforgeActivity extends NativeActivity {
         exportacaoPendente = null;
         // Quem retoma é a fila no Rust (cópia segura re-preparada); o Java
         // não exporta direto por fora da fila nem com o arquivo original.
-        nativeMensagem(concedida ? "permissao-concedida" : "permissao-negada", pendente[1]);
+        avisarNativoSeguro(concedida ? "permissao-concedida" : "permissao-negada", pendente[1]);
     }
 
     // ---- internos ----

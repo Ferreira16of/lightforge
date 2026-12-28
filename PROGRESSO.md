@@ -255,3 +255,41 @@ Código: `lightcraft/` (clone raso, commit `d7516bd`).
   APK: packaging/android/app/build/manual-release/
   lightforge-release-debugsigned.apk (assinado debug, NÃO testado em
   aparelho; instalação/toque/Vulkan/câmera só aparelho real prova).
+- APARELHO REAL QUEBROU 2026-12-28 manhã -03 (Galaxy A32 do Anthony):
+  tela quase toda preta, só o botão "Câmera manual", crashando toda
+  hora e sem dar pra importar; câmera com preview roxo/magenta e sem
+  RAW/DNG exposto pelo aparelho (fallback JPEG). Progresso VOLTA pra
+  8/10 (80%) até o Anthony confirmar no aparelho — parte 8 (UX) e 10
+  (release) seguem abertas, nada de 9/10 sem prova no celular dele.
+  Causa raiz da tela preta: o host Android nunca chamava
+  `LightcraftApp::logic()` (desktop/web chamam); sem ela as fontes
+  nunca instalavam, `fonts_ready` nunca virava e `ui()` voltava cedo
+  em todo quadro — preto com só o que o host desenhava por cima.
+- Correção integrada 2026-12-28 -03 (4 frentes + integração):
+  1) host chama `logic()` antes de `ui()` com catch_unwind, vigia de
+  tela vazia ("Abrindo…" → erro pt-BR acionável em 8s, nunca preto
+  mudo), log em filesDir/lightforge.log desde a 1ª linha, hook de
+  panic gravando lightforge-crash.txt e aviso pt-BR na abertura
+  seguinte; 2) perfil android panic="unwind" (era abort: qualquer
+  panic matava o processo e todo catch_unwind era código morto),
+  fronteiras JNI/threads de fundo protegidas, ponte grava
+  ultimo-erro.txt na pasta externa — aviso de queda unificado: os
+  dois arquivos coexistem, a tela mostra UMA mensagem só (host
+  resume, ponte só arquiva); 3) importar visível sem depender do
+  egui: barra Java permanente "Importar fotos" + "Câmera manual"
+  sobre a surface, picker/share com resultado em diálogo pt-BR;
+  4) câmera AWB: Kelvin manual vira preset CONTROL_AWB_MODE_* do HAL
+  (ganhos soltos sem matriz de correção = preview roxo), filtrado
+  pelos modos que o aparelho declara.
+- Provas da integração 2026-12-28: cargo check aarch64 jobs=1
+  EXIT=0; .so release perfil android recompilada jobs=1 EXIT=0
+  (84.999.088 bytes crus — unwind custou ~15MB crus vs abort);
+  APK via montar-apk-manual.sh: 33.954.571 bytes (33,95MB, abaixo
+  da meta 35-60), .so deflated 33.488.623, dex + 6 licenças dentro,
+  assinatura v2/v3 verificada (debug), zipalign -P 16 OK, LOAD
+  align 0x4000 (16KB) nos 4 segmentos. SHA256
+  44dd29dc6360ed4e81b26903d1573362afe88f1fef4900e70c157b0427655d57.
+  APK: packaging/android/app/build/manual-release/
+  lightforge-release-debugsigned.apk. NÃO provado: nada disto rodou
+  ainda no Galaxy A32 — tela, import, câmera/cor e crash só o
+  aparelho do Anthony prova; 8/10 até ele confirmar.

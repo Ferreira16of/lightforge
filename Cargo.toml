@@ -306,9 +306,16 @@ jpeg-encoder = { opt-level = 3 }
 png = { opt-level = 3 }
 miniz_oxide = { opt-level = 3 }
 
-# Android (packaging/android): copia do perfil web medido acima — LTO fat, strip,
-# panic abort, opt "s" no geral e opt 3 nas crates por-pixel. Tamanho de APK e
-# memoria mandam no celular; o custo de opt "s" nas crates quentes ja foi medido.
+# Android (packaging/android): LTO fat, strip, opt "s" no geral e opt 3 nas
+# crates por-pixel. Tamanho de APK e memoria mandam no celular; o custo de
+# opt "s" nas crates quentes ja foi medido.
+# panic = "unwind" (NAO abort, ao contrario do perfil web): com abort,
+# qualquer panic — inclusive numa thread de fundo de import/export/codec —
+# matava o processo inteiro (tela preta/crash sem mensagem) e todo
+# catch_unwind do codigo (fila_backup, fronteiras JNI da ponte) era codigo
+# morto. Unwind custa um pouco de tamanho e permite transformar panic em
+# mensagem pt-BR + arquivo de ultimo erro. Panic NUNCA pode atravessar a
+# fronteira JNI/extern "C": as fronteiras capturam com catch_unwind.
 [profile.android]
 inherits = "release"
 debug = false
@@ -317,7 +324,7 @@ lto = "fat"
 # (revisao performance 2026-12-27); custo de tamanho pequeno, medido no APK.
 codegen-units = 4
 strip = true
-panic = "abort"
+panic = "unwind"
 opt-level = "s"
 
 [profile.android.package]

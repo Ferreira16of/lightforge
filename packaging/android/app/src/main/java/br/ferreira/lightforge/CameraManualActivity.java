@@ -16,7 +16,6 @@ import android.hardware.camera2.CaptureRequest;
 import android.hardware.camera2.CaptureResult;
 import android.hardware.camera2.DngCreator;
 import android.hardware.camera2.TotalCaptureResult;
-import android.hardware.camera2.params.RggbChannelVector;
 import android.hardware.camera2.params.StreamConfigurationMap;
 import android.media.Image;
 import android.media.ImageReader;
@@ -296,22 +295,56 @@ public class CameraManualActivity extends Activity {
         return 2500 + (int) Math.round(5000.0 * sliderBranco.getProgress() / 1000.0);
     }
 
-    /** Ganhos R/B aproximados (mesma tabela do Rust em camera.rs). */
-    private float[] ganhosBranco(int kelvin) {
-        float[][] tabela = {
-                {2500, 1.90f, 0.55f}, {3200, 1.65f, 0.70f}, {4000, 1.40f, 0.88f},
-                {5000, 1.18f, 1.08f}, {5500, 1.10f, 1.18f}, {6500, 0.95f, 1.38f},
-                {7500, 0.85f, 1.58f}};
-        float k = Math.max(2500, Math.min(7500, kelvin));
-        for (int i = 0; i + 1 < tabela.length; i++) {
-            if (k >= tabela[i][0] && k <= tabela[i + 1][0]) {
-                float t = (k - tabela[i][0]) / (tabela[i + 1][0] - tabela[i][0]);
-                return new float[]{
-                        tabela[i][1] + (tabela[i + 1][1] - tabela[i][1]) * t,
-                        tabela[i][2] + (tabela[i + 1][2] - tabela[i][2]) * t};
+    /**
+     * Modo AWB preset do HAL mais perto do Kelvin pedido (mesma tabela do
+     * Rust em camera.rs), só entre os que o aparelho declara em
+     * CONTROL_AWB_AVAILABLE_MODES; -1 = nenhum preset declarado.
+     *
+     * Preset, e não COLOR_CORRECTION_GAINS soltos: ganho manual exige
+     * COLOR_CORRECTION_MODE_TRANSFORM_MATRIX junto de uma
+     * COLOR_CORRECTION_TRANSFORM coerente com o sensor. Sem a matriz (era o
+     * caso: ganhos setados, transform nunca), o HAL aplica matriz
+     * ausente/identidade, o verde some e o preview fica roxo/magenta —
+     * confirmado em aparelho real. No preset quem aplica matriz+ganhos é o
+     * HAL, calibrados pro sensor; o Kelvin vira aproximação em degraus
+     * (o rótulo já diz "manual, aproximado").
+     */
+    private int modoBrancoManual(int kelvin) {
+        // {Kelvin aproximado do preset, CONTROL_AWB_MODE_*}
+        int[][] tabela = {
+                {2700, CaptureRequest.CONTROL_AWB_MODE_INCANDESCENT},
+                {3200, CaptureRequest.CONTROL_AWB_MODE_WARM_FLUORESCENT},
+                {4000, CaptureRequest.CONTROL_AWB_MODE_FLUORESCENT},
+                {5500, CaptureRequest.CONTROL_AWB_MODE_DAYLIGHT},
+                {6500, CaptureRequest.CONTROL_AWB_MODE_CLOUDY_DAYLIGHT},
+                {7500, CaptureRequest.CONTROL_AWB_MODE_SHADE}};
+        int[] disponiveis = caracteristicas == null ? null
+                : caracteristicas.get(CameraCharacteristics.CONTROL_AWB_AVAILABLE_MODES);
+        if (disponiveis == null) {
+            return -1;
+        }
+        int melhor = -1;
+        double menorDistancia = Double.MAX_VALUE;
+        for (int[] linha : tabela) {
+            boolean declarado = false;
+            for (int modo : disponiveis) {
+                if (modo == linha[1]) {
+                    declarado = true;
+                    break;
+                }
+            }
+            if (!declarado) {
+                continue;
+            }
+            // Distância em mired (1e6/K): é a escala em que branco muda
+            // por igual, Kelvin cru pesa demais no extremo frio.
+            double distancia = Math.abs(1_000_000.0 / kelvin - 1_000_000.0 / linha[0]);
+            if (distancia < menorDistancia) {
+                menorDistancia = distancia;
+                melhor = linha[1];
             }
         }
-        return new float[]{1.10f, 1.18f};
+        return melhor;
     }
 
     private String tempoLegivel(long ns) {
@@ -335,8 +368,11 @@ public class CameraManualActivity extends Activity {
                     : "Foco " + (focoManual
                             ? (focoAtualDioptria() < 0.05f ? "infinito" : String.format(Locale.ROOT, "%.1f m", 1.0 / focoAtualDioptria()))
                             : "automático"));
-            rotuloBranco.setText("Branco " + brancoAtualKelvin() + " K"
-                    + (brancoManual ? " (manual, aproximado)" : " (automático)"));
+            // Automático não mostra Kelvin: nenhum valor do slider está
+            // sendo aplicado (o "5500 K (automático)" fazia parecer que sim).
+            rotuloBranco.setText(brancoManual
+                    ? "Branco " + brancoAtualKelvin() + " K (manual, aproximado)"
+                    : "Branco automático");
             sliderIso.setEnabled(faixaIso != null);
             sliderTempo.setEnabled(faixaTempo != null);
             sliderFoco.setEnabled(focoMaximo > 0f);
@@ -542,16 +578,34 @@ public class CameraManualActivity extends Activity {
             pedido.set(CaptureRequest.CONTROL_AF_MODE,
                     CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE);
         }
-        if (brancoManual) {
-            float[] ganhos = ganhosBranco(brancoAtualKelvin());
-            pedido.set(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_OFF);
-            pedido.set(CaptureRequest.COLOR_CORRECTION_MODE,
-                    CaptureRequest.COLOR_CORRECTION_MODE_TRANSFORM_MATRIX);
-            pedido.set(CaptureRequest.COLOR_CORRECTION_GAINS,
-                    new RggbChannelVector(ganhos[0], 1f, 1f, ganhos[1]));
+        // Branco: automático de verdade, ou preset do HAL quando o usuário
+        // mexe no slider — nunca ganhos forçados sem matriz (preview roxo
+        // em aparelho real). Tudo explícito em todo pedido, sem confiar no
+        // template nem no HAL limpar estado anterior: CONTROL_MODE_AUTO é
+        // o interruptor geral do 3A (sem ele os modos individuais podem
+        // ser ignorados), AWB destravado, correção de cor do HAL em
+        // HIGH_QUALITY (FAST pode reusar a matriz do frame anterior) e
+        // ganhos/transform removidos do pedido (set null apaga a chave).
+        pedido.set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO);
+        int modoPreset = brancoManual ? modoBrancoManual(brancoAtualKelvin()) : -1;
+        if (modoPreset >= 0) {
+            pedido.set(CaptureRequest.CONTROL_AWB_LOCK, false);
+            pedido.set(CaptureRequest.CONTROL_AWB_MODE, modoPreset);
+        } else if (brancoManual) {
+            // Aparelho sem preset de branco declarado: trava o AWB atual
+            // (se ele declarar trava) em vez de forçar ganho sem matriz.
+            Boolean trava = caracteristicas == null ? null
+                    : caracteristicas.get(CameraCharacteristics.CONTROL_AWB_LOCK_AVAILABLE);
+            pedido.set(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_AUTO);
+            pedido.set(CaptureRequest.CONTROL_AWB_LOCK, trava != null && trava);
         } else {
+            pedido.set(CaptureRequest.CONTROL_AWB_LOCK, false);
             pedido.set(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_AUTO);
         }
+        pedido.set(CaptureRequest.COLOR_CORRECTION_MODE,
+                CaptureRequest.COLOR_CORRECTION_MODE_HIGH_QUALITY);
+        pedido.set(CaptureRequest.COLOR_CORRECTION_GAINS, null);
+        pedido.set(CaptureRequest.COLOR_CORRECTION_TRANSFORM, null);
     }
 
     private void repetirPreview() {
