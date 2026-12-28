@@ -181,3 +181,10 @@ Código: `lightcraft/` (clone raso, commit `d7516bd`).
   (6 memory + novos), mobile_memory 18/18. Bloqueio: check ui-egui sem
   verde (7 erros mobile_shell.rs de outra frente + fila lock 41min).
   Develop não preemptível; nada provado em aparelho.
+- Presets/glossário fechado 2026-12-28 00:55 -03: 18 presets por
+  problema pt-BR com explicação antes de aplicar (segurar fixa, soltar
+  não aplica), Amount 0-200% testado, glossário 38 controles botão ?
+  48dp, frase wb.temp corrigida, marca d'água via preset de exportação,
+  borrow presets.rs corrigido. Teste engine 1/1; ui-egui segue com 7
+  erros mobile_shell.rs (outra frente); testes glossário sem prova de
+  execução (OOM/swap na VM). Sem prova visual ainda.
