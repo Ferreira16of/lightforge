@@ -153,3 +153,8 @@ Código: `lightcraft/` (clone raso, commit `d7516bd`).
   o repo". Frente licenças/marca destravada e reaberta: NOTICE/LICENSE/
   OFL no APK, ArtCraft fora da interface, versionCode monotônico,
   README packaging sincronizado.
+- Anthony 2026-12-27 21:36 -03: autonomia total overnight no escopo
+  aprovado ("qro acordar com isso ai pronto, tudo certo"). Meta: APK
+  instalável utilizável + relatório honesto do que só aparelho prova.
+  Sem inventar pronto; bloqueio exato registrado e segue nas outras
+  frentes. Sem Modo Guiado, sem segredo, sem chave release sem backup.
