@@ -321,6 +321,9 @@ struct LightforgeApp {
     /// quando a UI registra que o dialogo foi apresentado.
     tour_marcador: Option<std::path::PathBuf>,
     tour_gravado: bool,
+    /// Último estado do modal Bem-vindo avisado ao dock Java (None =
+    /// nunca avisado): o dock some enquanto o modal está aberto.
+    modal_dock_notificado: Option<bool>,
 }
 
 impl LightforgeApp {
@@ -396,6 +399,7 @@ impl LightforgeApp {
             toque_log_restante: 40,
             tour_marcador,
             tour_gravado,
+            modal_dock_notificado: None,
         }
     }
 
@@ -665,6 +669,16 @@ impl eframe::App for LightforgeApp {
                 ui.ctx().request_repaint();
                 return;
             }
+        }
+        // Dock Java fora do caminho do modal: avisa só na mudança
+        // (abriu/fechou), em qualquer altura de tela.
+        let modal_aberto = matches!(
+            self.app.ui.dialog,
+            Some(lightcraft_ui_egui::state::Dialog::Welcome { .. })
+        );
+        if self.modal_dock_notificado != Some(modal_aberto) {
+            self.modal_dock_notificado = Some(modal_aberto);
+            crate::ponte_android::definir_modal_aberto(modal_aberto);
         }
         // Tour apresentado nesta abertura: grava o marcador pra proxima
         // abertura nao trazer o Bem-vindo + veu de novo (sem ui.json aqui).

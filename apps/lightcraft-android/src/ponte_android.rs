@@ -463,6 +463,34 @@ fn chamar_sem_retorno(metodo: &str) {
     });
 }
 
+/// Modal Bem-vindo aberto/fechado: esconde ou devolve o dock Java,
+/// que mora numa janela acima da surface e cobria o rodapé do modal
+/// (Voltar/Pular/Próximo) com toque atravessando o véu (S8, v9).
+/// Falha aqui é só log: toast por causa do dock seria pior que o dock.
+pub fn definir_modal_aberto(aberto: bool) {
+    let resultado = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let Some((vm, activity)) = jni_atual() else { return };
+        let chamada = vm.attach_current_thread(|env| {
+            let leitura = env.call_method(
+                activity.as_obj(),
+                jni_str!("definirModalAberto"),
+                jni_sig!("(Z)V"),
+                &[JValue::Bool(aberto)],
+            );
+            if leitura.is_err() {
+                env.exception_clear();
+            }
+            leitura.map(|_| ())
+        });
+        if let Err(erro) = chamada {
+            log::error!("definirModalAberto({aberto}) falhou: {erro}");
+        }
+    }));
+    if resultado.is_err() {
+        log::error!("Panic capturado avisando o modal ao dock Java.");
+    }
+}
+
 /// Botão "Câmera manual": abre a CameraManualActivity (Camera2/DNG).
 /// A permissão CAMERA é pedida lá dentro, só ao abrir; negada volta como
 /// mensagem pt-BR pelo callback, nunca crash.

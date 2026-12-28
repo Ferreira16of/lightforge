@@ -174,7 +174,15 @@ pub(super) fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         let dock_rect = egui::Rect::from_min_max(egui::pos2(safe.left(), safe.bottom() - nav_h - dock_h), egui::pos2(safe.right(), safe.bottom() - nav_h));
         let mut dock_ui = ui.new_child(egui::UiBuilder::new().id_salt("lightforge-action-dock-host").max_rect(dock_rect));
         dock_ui.set_clip_rect(dock_rect);
-        crate::panels::strip::show_action_dock(app, &mut dock_ui);
+        // Sob o modal Bem-vindo o dock não desenha botão nenhum: em
+        // tela curta o rodapé do modal (Voltar/Pular/Próximo) mora
+        // nesta faixa e o dock cobria os três (S8, v9). A altura
+        // continua reservada — só o fundo carvão, sem alvo de toque.
+        if matches!(app.ui.dialog, Some(crate::state::Dialog::Welcome { .. })) {
+            dock_ui.painter().rect_filled(dock_rect, 0.0, crate::mobile_shell::FORGE_COAL);
+        } else {
+            crate::panels::strip::show_action_dock(app, &mut dock_ui);
+        }
     }
     if nav_h > 0.0 {
         let nav_rect = egui::Rect::from_min_max(egui::pos2(safe.left(), safe.bottom() - nav_h), safe.max);

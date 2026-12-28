@@ -26,6 +26,7 @@ import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import android.util.Log;
 import android.view.Gravity;
+import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
@@ -127,9 +128,53 @@ public class LightforgeActivity extends NativeActivity {
     private Button botaoCamera;
     private boolean seletorAberto;
     private boolean retomada;
+    // Modal Bem-vindo (egui) aberto: o dock Java mora numa janela
+    // própria ACIMA da surface, então sem isto ele renderiza por cima
+    // do rodapé do modal e o toque atravessa o véu (Galaxy S8,
+    // TestingBot v9: Voltar/Pular/Próximo ocultos atrás do dock).
+    // Estado inicial pelo marcador do tour: sem marcador, o Bem-vindo
+    // vai abrir e o dock já nasce escondido (sem flash sobre o modal);
+    // se o Rust nunca avisar (egui preto), um prazo devolve o dock —
+    // a rede de segurança não pode sumir junto.
+    private boolean modalAberto;
+    private boolean modalConhecido;
     private String resultadoPendente;
 
     // ---- Rust -> Java (chamados via JNI pela ponte) ----
+
+    /**
+     * Rust avisa a cada mudança: modal Bem-vindo aberto esconde e
+     * desabilita o dock (nada por cima do rodapé, nenhum toque
+     * atravessa o véu); fechado, o dock volta. Em qualquer altura:
+     * é visibilidade, não geometria.
+     */
+    public void definirModalAberto(boolean aberto) {
+        runOnUiThread(() -> {
+            modalConhecido = true;
+            if (modalAberto != aberto) {
+                modalAberto = aberto;
+                Log.i("Lightforge", aberto
+                        ? "modal Bem-vindo aberto: dock escondido"
+                        : "modal fechado: dock de volta");
+            }
+            aplicarVisibilidadeDock();
+        });
+    }
+
+    private void aplicarVisibilidadeDock() {
+        if (barraSegurancaLayout != null) {
+            barraSegurancaLayout.setVisibility(modalAberto ? View.GONE : View.VISIBLE);
+        }
+        for (Button botao : new Button[]{botaoImportar, botaoCamera}) {
+            if (botao != null) {
+                botao.setEnabled(!modalAberto);
+                botao.setClickable(!modalAberto);
+            }
+        }
+        if (!modalAberto) {
+            atualizarBotaoImportar();
+        }
+    }
 
     /** Abre o photo picker do sistema (API 33+) ou o seletor de documentos. */
     public void abrirSeletorFotos() {
@@ -410,10 +455,10 @@ public class LightforgeActivity extends NativeActivity {
 
             botaoImportar = botaoSeguranca("Importar fotos", 0xFFFF6A00, 0xFFD35400, 0xFF17130E, 0);
             botaoImportar.setContentDescription("Importar fotos da galeria");
-            botaoImportar.setOnClickListener(v -> abrirSeletorFotos());
+            botaoImportar.setOnClickListener(v -> { if (!modalAberto) abrirSeletorFotos(); });
             botaoCamera = botaoSeguranca("Câmera manual", 0xFF241C15, 0xFF33281D, 0xFFF2EADE, 0xFF3A2E22);
             botaoCamera.setContentDescription("Abrir a câmera manual");
-            botaoCamera.setOnClickListener(v -> abrirCameraManual());
+            botaoCamera.setOnClickListener(v -> { if (!modalAberto) abrirCameraManual(); });
 
             // Pesos 54/46 como no dock egui: o primário leva um pouco
             // mais de largura, os dois dividem a tela inteira.
@@ -461,7 +506,23 @@ public class LightforgeActivity extends NativeActivity {
                 janelaAndroid.setAttributes(params);
             }
             barraSeguranca = janela;
+            if (!modalConhecido) {
+                File marcador = new File(getFilesDir(), "biblioteca/tour-visto.txt");
+                modalAberto = !marcador.isFile();
+                if (modalAberto) {
+                    // Prazo da rede de segurança: se o egui nunca
+                    // desenhar/avisar, o dock volta sozinho.
+                    barra.postDelayed(() -> {
+                        if (!modalConhecido && modalAberto) {
+                            modalAberto = false;
+                            Log.w("Lightforge", "sem aviso do modal em 8s: dock de volta");
+                            aplicarVisibilidadeDock();
+                        }
+                    }, 8000);
+                }
+            }
             aplicarGeometriaDock();
+            aplicarVisibilidadeDock();
             Log.i("Lightforge", "dock de ações montado (janela própria não-modal)");
         } catch (RuntimeException e) {
             barraSeguranca = null;

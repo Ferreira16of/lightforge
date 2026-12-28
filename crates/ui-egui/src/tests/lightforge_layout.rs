@@ -110,7 +110,7 @@ fn biblioteca_vazia_mobile_dock_encaixado_e_pt_br() {
 
 #[test]
 fn bem_vindo_mobile_botoes_grandes_e_dentro_da_tela() {
-    for (size, nome) in [([360.0, 740.0], "bemvindo-360x740"), ([411.0, 914.0], "bemvindo-411x914")] {
+    for (size, nome) in [([360.0, 740.0], "bemvindo-360x740"), ([411.0, 914.0], "bemvindo-411x914"), ([360.0, 560.0], "bemvindo-360x560")] {
         let h = cena(size, true);
         gravar_print(&h, nome);
         let voltar = rect(&h, "button:welcomeBack");
@@ -130,8 +130,21 @@ fn bem_vindo_mobile_botoes_grandes_e_dentro_da_tela() {
         // A navegação inferior continua visível abaixo do diálogo
         // (o véu escurece, mas a barra não some nem é coberta).
         let nav = rect(&h, "bottomnav:library");
-        assert!(nav.top() >= janela.bottom() - 1.0, "nav visível abaixo do diálogo: nav {nav:?}, diálogo {janela:?}");
+        if size[1] >= 700.0 {
+            assert!(nav.top() >= janela.bottom() - 1.0, "nav visível abaixo do diálogo: nav {nav:?}, diálogo {janela:?}");
+        } else {
+            // Altura curta: o modal pode encostar na nav sob o véu —
+            // o que nunca pode é o dock cobrir Voltar/Pular/Próximo.
+            assert!(proximo.bottom() <= janela.bottom(), "rodapé do modal dentro dele: {proximo:?} em {janela:?}");
+        }
+        // Dock some sob o modal em qualquer altura: nenhum botão
+        // Importar/Câmera registrado nem pintado por cima do rodapé.
+        assert!(
+            !h.app.widgets.iter().any(|(id, _)| id == "dock:import" || id == "dock:camera"),
+            "{nome}: dock presente sob o Bem-vindo"
+        );
         let textos = h.painted_text().join("\n");
+        assert!(!textos.lines().any(|l| l == "Importar fotos"), "{nome}: botão Importar pintado sob o modal:\n{textos}");
         for esperado in ["LIGHTFORGE", "Próximo", "Pular", "Voltar"] {
             assert!(textos.contains(esperado), "{nome}: falta {esperado:?} em:\n{textos}");
         }
