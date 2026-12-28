@@ -96,16 +96,19 @@ fn cap_from_env() -> Option<usize> {
     std::env::var("LIGHTCRAFT_FACE_THREADS").ok().and_then(|v| v.trim().parse::<usize>().ok())
 }
 
-/// The most photos the memory budget can hold in progress at once: half of it (the rest is the window's, the caches',
-/// the renders'), a worker at a time. Raising the budget (`LIGHTCRAFT_MEMORY_MB`) raises this.
+/// The most photos the memory budget can hold in progress at once: the engine caches' share of it (the rest is the
+/// window's, the stage caches', the renders'), a worker at a time. Raising the budget (`LIGHTCRAFT_MEMORY_MB`) raises this.
 fn memory_workers() -> usize {
-    (crate::memory::budget() / 2 / WORKER_BYTES).max(1)
+    (crate::memory::cache_share(crate::memory::budget()) / WORKER_BYTES).max(1)
 }
 
 /// Photos to work on at once at `pace` on this machine: by the processor's threads and the pace, and never more than
 /// the memory allows. A limit the user sets (`LIGHTCRAFT_FACE_THREADS`) replaces the memory one.
 pub(crate) fn target_workers(pace: Pace) -> usize {
-    workers_for(cores(), pace, Some(cap_from_env().unwrap_or_else(memory_workers)))
+    let cap = cap_from_env().unwrap_or_else(memory_workers);
+    // a phone's class cap holds even against the env/memory caps
+    let cap = crate::memory::thread_caps().map_or(cap, |(render, _)| cap.min(render));
+    workers_for(cores(), pace, Some(cap))
 }
 
 /// Threads the worker pool starts with: enough for the fullest pace (the idle ones cost nothing).
@@ -363,7 +366,7 @@ fn scan_pool(pace: Pace) -> Option<&'static rayon::ThreadPool> {
     };
     cell.get_or_init(|| {
         rayon::ThreadPoolBuilder::new()
-            .num_threads(pool_threads_for(cores(), pace, cap_from_env()))
+            .num_threads(crate::memory::capped_render_threads(pool_threads_for(cores(), pace, cap_from_env())))
             .thread_name(move |i| format!("lightcraft-faces-{}-{i}", pace as u8))
             .build()
             .ok()
@@ -552,7 +555,7 @@ mod tests {
 
     #[test]
     fn memory_limits_the_workers_and_a_users_limit_replaces_it() {
-        // the default budget (a quarter of the RAM, at most 1.5 GiB) holds a few photos in progress, not dozens
+        // the default budget (a quarter of the RAM, at most 1.5 GiB; the device envelope on a phone) holds a few photos in progress, not dozens
         assert!((1..=8).contains(&memory_workers()), "{}", memory_workers());
         assert!(target_workers(Pace::Full) >= 1);
         assert_eq!(target_workers(Pace::Pause), 0);

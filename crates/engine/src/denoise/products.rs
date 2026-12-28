@@ -261,7 +261,7 @@ pub(crate) fn make_product(spec: &JobSpec, progress: Option<&Progress>) -> Resul
     let ctl = Control { cancel: progress.map(|p| &p.cancel), progress: Some(&report) };
     // the tiles run on threads of their own, so a busy window's renders keep theirs
     let pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(params.parallel)
+        .num_threads(crate::memory::capped_render_threads(params.parallel))
         .stack_size(STACK)
         .thread_name(|i| format!("denoise-{i}"))
         .build()

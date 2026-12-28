@@ -1,9 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Permissoes minimas da v1: nenhuma para photo picker e camera do
-         sistema. INTERNET entra so quando modelos/mapas/Immich forem
-         ligados; nada de acesso amplo a arquivos. -->
+    <!-- Permissoes minimas da v1: nenhuma para photo picker, share intent
+         e camera do sistema; nada de READ_MEDIA_IMAGES nem acesso amplo a
+         arquivos. WRITE_EXTERNAL_STORAGE so ate o API 28, para salvar em
+         Pictures/Lightforge em Android antigo (do 29 em diante, MediaStore
+         sem permissao). INTERNET entra so quando modelos/mapas/Immich
+         forem ligados. -->
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28" />
+    <!-- Camera manual (Camera2/DNG): pedida em tempo de execucao, so ao
+         abrir a camera; negada nao quebra nada. Sem microfone, sem
+         localizacao na foto. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature
+        android:name="android.hardware.camera"
+        android:required="false" />
 
     <uses-feature
         android:name="android.hardware.vulkan.version"
@@ -19,14 +32,21 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:theme="@style/Theme.Lightforge"
         android:allowBackup="false"
-        android:supportsRtl="true">
-        <!-- NativeActivity: o ciclo de vida (surface nasce/morre, pause/
+        android:supportsRtl="true"
+        android:extractNativeLibs="true">
+        <!-- extractNativeLibs=true + .so DEFLATED no APK (useLegacyPackaging
+             no Gradle, zip -9 no montar-apk-manual.sh): download ~28 MB em
+             vez de ~70 MB stored, ao preco de extrair o .so na instalacao
+             (mais disco instalado). extractNativeLibs=false/mmap so fecha
+             a meta via AAB; canal ainda nao decidido. -->
+        <!-- LightforgeActivity (subclasse fina de NativeActivity, so para
+             picker/share/MediaStore): o ciclo de vida (surface nasce/morre, pause/
              resume, rotacao) chega ao Rust via android-activity/winit.
              configChanges de orientacao/tamanho: a shell adaptativa
              recalcula o layout sem recriar a Activity nem perder a edicao;
              janela dividida e redimensionamento idem. -->
         <activity
-            android:name="android.app.NativeActivity"
+            android:name="br.ferreira.lightforge.LightforgeActivity"
             android:exported="true"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|density|uiMode"
             android:resizeableActivity="true"
@@ -34,10 +54,62 @@
             <meta-data
                 android:name="android.app.lib_name"
                 android:value="lightcraft_android" />
+            <!-- Atalho de importar + alvo direto no share sheet da galeria. -->
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- Compartilhar para o Lightforge (uma ou varias fotos). RAW
+                 entra pelos mimes proprios e pelo octet-stream de alguns
+                 gerenciadores; o Rust valida formato e nunca silencia. -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="image/x-adobe-dng" />
+                <data android:mimeType="image/x-canon-cr2" />
+                <data android:mimeType="image/x-canon-cr3" />
+                <data android:mimeType="image/x-nikon-nef" />
+                <data android:mimeType="image/x-sony-arw" />
+                <data android:mimeType="image/x-fuji-raf" />
+                <data android:mimeType="image/x-olympus-orf" />
+                <data android:mimeType="image/x-panasonic-rw2" />
+            </intent-filter>
+            <!-- Abrir com o Lightforge a partir da galeria/arquivos. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <action android:name="android.intent.action.EDIT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="image/x-adobe-dng" />
+                <data android:mimeType="image/x-canon-cr2" />
+                <data android:mimeType="image/x-canon-cr3" />
+                <data android:mimeType="image/x-nikon-nef" />
+                <data android:mimeType="image/x-sony-arw" />
+                <data android:mimeType="image/x-fuji-raf" />
+                <data android:mimeType="image/x-olympus-orf" />
+                <data android:mimeType="image/x-panasonic-rw2" />
+            </intent-filter>
         </activity>
+        <!-- Camera manual: preview/controles Camera2, DNG quando o aparelho
+             declara RAW, JPEG sempre; volta por resultado pra biblioteca. -->
+        <activity
+            android:name="br.ferreira.lightforge.CameraManualActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|density|uiMode"
+            android:resizeableActivity="true" />
+        <!-- Serve a copia de compartilhamento (cache/compartilhar) para o
+             share sheet, somente leitura e so para quem recebeu o intent. -->
+        <provider
+            android:name="br.ferreira.lightforge.LightforgeFileProvider"
+            android:authorities="br.ferreira.lightforge.arquivos"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

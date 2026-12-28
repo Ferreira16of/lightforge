@@ -228,7 +228,7 @@ impl Drop for Downloads {
         // threads, and `Instant::now` / `thread::sleep` panic on wasm32 ("time not implemented"),
         // which killed the page when a `Session` was replaced after its library failed to open
         // (issue #1507).
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
         {
             let started = std::time::Instant::now();
             while self.running() && started.elapsed() < Duration::from_secs(1) {
@@ -239,7 +239,7 @@ impl Drop for Downloads {
 }
 
 /// What went wrong, in words the user can act on.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 fn explain(e: &lightcraft_fetch::DownloadError) -> String {
     use lightcraft_fetch::DownloadError;
     match e {
@@ -252,7 +252,7 @@ fn explain(e: &lightcraft_fetch::DownloadError) -> String {
 }
 
 /// Fetch `spec` from `mirror` (the address without the file name) into `staging`, check it and leave it there.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 fn fetch(spec: &Download, mirror: &str, staging: &Path, shared: &Shared) -> Result<(), lightcraft_fetch::DownloadError> {
     let file = lightcraft_fetch::FileSpec { name: &spec.file_name, size: Some(spec.size_bytes), sha256: Some(&spec.sha256), max: spec.size_bytes };
     lightcraft_fetch::download(&[file], &[mirror.to_string()], staging, &lightcraft_fetch::Options::default(), &shared.cancel, &mut |p| {
@@ -260,7 +260,7 @@ fn fetch(spec: &Download, mirror: &str, staging: &Path, shared: &Shared) -> Resu
     })
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", target_os = "android"))]
 fn fetch(_: &Download, _: &str, _: &Path, _: &Shared) -> Result<(), String> {
     Err("the web build downloads no models".into())
 }
@@ -271,17 +271,17 @@ fn run(spec: &Download, mirror: &str, staging: &Path, shared: &Shared) {
     let part = staging.join(format!("{}.part", spec.file_name));
     match fetch(spec, mirror, staging, shared) {
         Ok(()) => shared.finish(&target, State::Done { path: target.clone(), sha256: spec.sha256.to_string() }),
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
         Err(lightcraft_fetch::DownloadError::Cancelled) => {
             let _ = std::fs::remove_file(&part);
             shared.set(State::Cancelled);
         }
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
         Err(e) => {
             let _ = std::fs::remove_file(&part);
             shared.set(State::Failed(explain(&e)));
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(any(target_arch = "wasm32", target_os = "android"))]
         Err(e) => {
             let _ = std::fs::remove_file(&part);
             shared.set(State::Failed(e));
@@ -292,7 +292,7 @@ fn run(spec: &Download, mirror: &str, staging: &Path, shared: &Shared) {
 // Two stacked cfgs (not `all(test, …)`): clippy only recognises a plain `cfg(test)`
 // module as test code, so the `allow-*-in-tests` settings in clippy.toml apply to its helpers.
 #[cfg(test)]
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 mod tests {
     use super::*;
     use lightcraft_faces::hash::sha256_hex;

@@ -646,7 +646,7 @@ fn the_memory_report_gives_the_thumbnails_and_their_limit() {
     let t = &m["thumbnails"];
     assert_eq!(t["count"], 2, "{m}");
     assert_eq!(t["bytes"], (256 * 256 + 128 * 128) * 4, "{m}");
-    assert_eq!(t["budgetBytes"], memory::budget() / THUMB_BUDGET_SHARE, "{m}");
+    assert_eq!(t["budgetBytes"], memory::thumb_share(memory::budget()), "{m}");
     assert_eq!(t["failed"], 1, "{m}");
     assert!(m["stageCaches"].is_object() && m["textures"]["count"] == 3, "beside the blocks that were there: {m}");
 }

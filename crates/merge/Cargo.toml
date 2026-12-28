@@ -13,10 +13,16 @@ lightcraft-geom = { workspace = true }
 lightcraft-color = { workspace = true }
 lightcraft-raster = { workspace = true }
 lightcraft-raw = { workspace = true }
-lightcraft-codecs = { workspace = true }
 lightcraft-meta = { workspace = true }
 lightcraft-scenes = { workspace = true }
 serde = { workspace = true }
 thiserror = { workspace = true }
 rayon = { workspace = true }
 log = { workspace = true }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+lightcraft-codecs = { workspace = true }
+
+[target.'cfg(target_os = "android")'.dependencies]
+# Sem isto a unificacao de features religava jxl/avif/psd no Android.
+lightcraft-codecs = { workspace = true, default-features = false, features = ["parallel"] }

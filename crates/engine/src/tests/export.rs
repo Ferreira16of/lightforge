@@ -314,10 +314,28 @@ fn named_builtin_presets_expand_round_trip_and_apply() {
         .map(|p| p["name"].as_str().unwrap().to_string())
         .collect();
     // 0 = no resize: the photo's own (cropped) full size
+    // the social presets are share-safe by construction: copyright metadata
+    // only and location removed, whatever the photo carries
+    let social = |extra: serde_json::Value| {
+        let mut base = json!({"format": "jpeg", "colorSpace": "srgb", "metadata": "copyright", "removeLocation": true, "dontEnlarge": true});
+        for (k, v) in extra.as_object().unwrap() {
+            base[k.as_str()] = v.clone();
+        }
+        base
+    };
     let issue = [
-        ("Instagram Feed", json!({"format": "jpeg", "quality": 85, "longEdge": 1080, "colorSpace": "srgb", "sharpen": "screen"})),
-        ("Instagram Story / Reel", json!({"format": "jpeg", "quality": 85, "longEdge": 1920, "colorSpace": "srgb", "sharpen": "screen"})),
-        ("Web / Portfolio", json!({"format": "jpeg", "quality": 85, "longEdge": 2048, "colorSpace": "srgb", "metadata": "copyright"})),
+        (
+            "Instagram Feed",
+            social(json!({"quality": 90, "width": 1080, "height": 1350, "fit": "widthHeight", "sharpen": "screen", "ppi": 72})),
+        ),
+        (
+            "Instagram Story / Reel",
+            social(json!({"quality": 90, "width": 1080, "height": 1920, "fit": "widthHeight", "sharpen": "screen", "ppi": 72})),
+        ),
+        (
+            "Web / Portfolio",
+            json!({"format": "jpeg", "quality": 85, "longEdge": 2048, "colorSpace": "srgb", "metadata": "copyright", "removeLocation": true}),
+        ),
         ("Full Resolution Master", json!({"format": "jpeg", "quality": 95, "longEdge": 0, "colorSpace": "displayP3"})),
     ];
     for (name, settings) in &issue {
@@ -346,9 +364,14 @@ fn named_builtin_presets_expand_round_trip_and_apply() {
         let o = ExportOptions::from_json(settings);
         let e = export_photo(&mut s, id, &o, 1).unwrap();
         assert_eq!((e.width, e.height), output_size(&photo, &o), "{name}");
-        match settings["longEdge"].as_u64().unwrap_or(0) {
-            0 => assert!(o.resize.is_none(), "{name}: full size means no resize"),
-            edge => assert_eq!(e.width.max(e.height) as u64, edge, "{name}: {}×{}", e.width, e.height),
+        match settings["longEdge"].as_u64() {
+            Some(0) => assert!(o.resize.is_none(), "{name}: full size means no resize"),
+            Some(edge) => assert_eq!(e.width.max(e.height) as u64, edge, "{name}: {}×{}", e.width, e.height),
+            // a width × height box: the photo fits inside it, uncropped
+            None => {
+                let (bw, bh) = (settings["width"].as_u64().unwrap(), settings["height"].as_u64().unwrap());
+                assert!(e.width as u64 <= bw && e.height as u64 <= bh, "{name}: {}×{} escapes {bw}×{bh}", e.width, e.height);
+            }
         }
     }
 }

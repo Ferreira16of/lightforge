@@ -8,7 +8,7 @@
 
 /// LightCraft as craft-update knows it, with its 128 px icon and accent colour: the update
 /// prompt shows both, and an AppImage's menu entry gets the icon.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 pub const UPDATE_APP: craft_update::app::App = craft_update::app::App {
     icon_png: Some(include_bytes!("../../../assets/app-icon/hicolor/128x128/apps/ai.storyteller.lightcraft.png")),
     accent: Some([0xf2, 0xa5, 0x16]),
@@ -19,7 +19,7 @@ pub const UPDATE_APP: craft_update::app::App = craft_update::app::App {
 // callers' commits made in the same window (kept by the engine, whose outputs never show it).
 pub(crate) use lightcraft_engine::{auto_import_undo_tag, strip_auto_import_undo_tag, undo_label_text};
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 pub mod agents;
 pub mod brush_live;
 pub mod bug_report;
@@ -28,6 +28,7 @@ pub mod canvas_keys;
 pub mod channel;
 mod command_error;
 pub mod control;
+pub mod culling;
 mod crop_suggestions;
 pub mod destination;
 pub mod dialogs;
@@ -41,7 +42,7 @@ mod fuji_recipe;
 pub mod headless;
 pub mod i18n;
 pub mod icons;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 pub mod immich;
 pub mod lens_db;
 pub mod library_open;
@@ -52,6 +53,7 @@ pub mod menus;
 mod metadata_read;
 pub mod missing_count;
 pub mod mobile_layout;
+pub mod mobile_shell;
 mod missing_sweep;
 pub mod motion;
 pub mod panels;
@@ -258,7 +260,7 @@ pub struct LightcraftApp {
     text_save_escape: bool,
     control_rx: Option<Receiver<ControlRequest>>,
     /// Agents in the open window through the ArtCraft Launcher's switch ([`agents`]).
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
     pub agents: agents::Agents,
     pending_screenshots: Vec<PendingShot>,
     /// Synthetic-input control requests waiting for a fresh layout and delivery (plan §4.5).
@@ -495,14 +497,14 @@ pub struct LightcraftApp {
     pub sync_run: Option<sync::SyncRun>,
     /// In-flight Immich thumbnail requests across the app. Successive dialogs share it, so closing
     /// and reopening cannot multiply the budget while the old workers are still exiting.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
     pub(crate) immich_thumb_busy: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     /// The Immich import dialog's workers (native only; the dialog state travels with `ui.dialog`).
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
     pub immich_task: Option<immich::ImmichTask>,
     /// Control-channel `immich.import` requests waiting for their run to end, by the run's job id
     /// ([`immich::answer_waiting`]).
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
     pub(crate) immich_replies: Vec<(u64, std::sync::mpsc::Sender<control::ControlResponse>)>,
     /// Move Files to Trash at work in the background.
     pub trash_run: Option<trash_run::TrashRun>,

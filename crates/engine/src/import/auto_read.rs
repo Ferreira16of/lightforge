@@ -177,7 +177,8 @@ pub(crate) fn read_pool() -> Option<&'static rayon::ThreadPool> {
     static POOL: std::sync::OnceLock<Option<rayon::ThreadPool>> = std::sync::OnceLock::new();
     POOL.get_or_init(|| {
         let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
-        rayon::ThreadPoolBuilder::new().num_threads((cores * 3 / 4).max(2)).thread_name(|i| format!("lc-import-auto-{i}")).build().ok()
+        let threads = crate::memory::capped_render_threads((cores * 3 / 4).max(2));
+        rayon::ThreadPoolBuilder::new().num_threads(threads).thread_name(|i| format!("lc-import-auto-{i}")).build().ok()
     })
     .as_ref()
 }

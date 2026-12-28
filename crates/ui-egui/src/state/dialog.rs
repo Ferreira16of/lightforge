@@ -198,7 +198,7 @@ pub enum Dialog {
     },
     /// Import from Immich (File ▸ Import from Immich…). Native only — the client crate does not
     /// exist in the browser build.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
     Immich {
         opts: Box<crate::immich::ImmichDialog>,
     },

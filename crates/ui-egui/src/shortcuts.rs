@@ -34,6 +34,14 @@ pub fn bindable() -> &'static [Bindable] {
         let mut v: Vec<Bindable> = Vec::new();
         for (id, label, sc, _) in crate::menus::ui_commands() {
             if !v.iter().any(|b| b.id == *id) {
+                // Lightforge (Android): rotulos do Sobre/GitHub como no menu.
+                let label = if cfg!(target_os = "android") && *id == "app.about" {
+                    "About Lightforge"
+                } else if cfg!(target_os = "android") && *id == "app.github" {
+                    "LightCraft source code (base) on GitHub"
+                } else {
+                    label
+                };
                 v.push(Bindable { id, label, default: *sc });
             }
         }

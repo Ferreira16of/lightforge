@@ -126,7 +126,7 @@ pub(crate) fn busy_synchronizing(app: &LightcraftApp) -> Result<(), String> {
 /// the Photo Server's "Add N Photos" step into the import's. (The Photo Server dialog refuses to start during an
 /// import, and Auto Import waits for it.)
 pub(crate) fn busy_photo_server(app: &LightcraftApp) -> Result<(), String> {
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
     if app.session.immich_import.as_ref().is_some_and(|j| j.finished.is_none()) {
         return Err(crate::i18n::tr("A Photo Server import is running").to_string());
     }

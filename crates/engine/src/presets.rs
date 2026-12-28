@@ -444,8 +444,233 @@ fn p(group: &str, id: &str, name: &str, settings: serde_json::Value) -> Preset {
     Preset { id: format!("lc.{id}"), name: name.into(), group: group.into(), settings, favorite: false, builtin: true }
 }
 
+/// The group of the problem presets: named by what is wrong with the photo, not by a look, so a
+/// beginner picks the problem they see. They come first in [`builtin`].
+pub const PROBLEM_GROUP: &str = "Fix a Problem";
+
+/// What a problem preset changed, in plain words: shown beside the Amount slider after applying
+/// (the panel reads it through [`preset_explanation`]), so the user learns which sliders did the
+/// work and can undo or turn Amount down. `pt` is the pt-BR text (the Android default language);
+/// `en` is the source text every other language falls back to until it is translated.
+pub struct PresetExplanation {
+    pub id: &'static str,
+    pub en: &'static str,
+    pub pt: &'static str,
+}
+
+/// One explanation per problem preset, in the same order as they appear in [`builtin`].
+pub const PROBLEM_EXPLANATIONS: &[PresetExplanation] = &[
+    PresetExplanation {
+        id: "lc.fix-blown-sky",
+        en: "Pulled Highlights and Whites down and darkened the blue, so the sky keeps its colour instead of going white. If the whole photo got dark, turn Amount down.",
+        pt: "Baixei Altas luzes e Brancos e escureci o azul, pra o céu manter a cor em vez de virar branco. Se a foto inteira escureceu, diminua a Quantidade.",
+    },
+    PresetExplanation {
+        id: "lc.fix-dark-face",
+        en: "Lifted Shadows and Exposure a little and brightened the orange skin tones, without touching the bright background much.",
+        pt: "Abri as Sombras, subi um pouco a Exposição e clareei os tons de pele (laranja), sem mexer muito no fundo claro.",
+    },
+    PresetExplanation {
+        id: "lc.fix-yellow-cast",
+        en: "Cooled the white balance and took saturation out of yellow and orange. Typical of indoor lamps. If the skin went grey, turn Amount down.",
+        pt: "Esfriei o balanço de branco e tirei saturação do amarelo e do laranja. É o típico de lâmpada de casa. Se a pele ficou cinza, diminua a Quantidade.",
+    },
+    PresetExplanation {
+        id: "lc.fix-blue-cast",
+        en: "Warmed the white balance and calmed the blue down. Typical of shade and cloudy days.",
+        pt: "Esquentei o balanço de branco e acalmei o azul. É o típico de sombra e dia nublado.",
+    },
+    PresetExplanation {
+        id: "lc.fix-lifeless",
+        en: "Vibrance first (it spares skin), a little Saturation, Contrast and Clarity, and the blacks pushed down so the photo stops looking washed out.",
+        pt: "Vibração primeiro (ela poupa a pele), um pouco de Saturação, Contraste e Clareza, e os pretos mais fundos pra foto parar de parecer lavada.",
+    },
+    PresetExplanation {
+        id: "lc.fix-night-noise",
+        en: "Noise Reduction on the grain and on the colour speckles, with sharpening masked to edges only. If skin looks like plastic, turn Amount down.",
+        pt: "Redução de ruído no grão e nas pintinhas de cor, com nitidez só nas bordas. Se a pele ficar com cara de plástico, diminua a Quantidade.",
+    },
+    PresetExplanation {
+        id: "lc.fix-backlit",
+        en: "Shadows way up, Highlights way down: the person against the light shows up and the background stops blowing out.",
+        pt: "Sombras bem pra cima, Altas luzes bem pra baixo: a pessoa contra a luz aparece e o fundo para de estourar.",
+    },
+    PresetExplanation {
+        id: "lc.fix-too-dark",
+        en: "Exposure and Shadows up, Whites up a little, and a touch of noise reduction because brightening a dark photo shows its grain.",
+        pt: "Exposição e Sombras pra cima, Brancos um pouco, e um toque de redução de ruído, porque clarear foto escura mostra o grão dela.",
+    },
+    PresetExplanation {
+        id: "lc.fix-red-skin",
+        en: "Took red and orange saturation down and brightened those tones, and softened Texture so pores and shine calm down.",
+        pt: "Tirei saturação do vermelho e do laranja, clareei esses tons e suavizei a Textura pra acalmar poros e brilho.",
+    },
+    PresetExplanation {
+        id: "lc.fix-hazy",
+        en: "Dehaze and Clarity cut the fog, Contrast and deeper blacks bring the distance back. If edges get a halo, turn Amount down.",
+        pt: "Remover névoa e Clareza cortam a neblina, Contraste e pretos mais fundos trazem a distância de volta. Se aparecer halo nas bordas, diminua a Quantidade.",
+    },
+    PresetExplanation {
+        id: "lc.fix-dark-corners",
+        en: "Manual lens vignetting brightens the corners the lens darkened; a little Shadows helps the edges. It does not crop anything.",
+        pt: "A vinheta manual da lente clareia os cantos que a lente escureceu; um pouco de Sombras ajuda as bordas. Não corta nada da foto.",
+    },
+    PresetExplanation {
+        id: "lc.fix-soft",
+        en: "Sharpening on edges only, plus Texture and Clarity. It cannot undo real blur or camera shake — if it looks crunchy, turn Amount down.",
+        pt: "Nitidez só nas bordas, mais Textura e Clareza. Não desfaz borrão de verdade nem foto tremida — se ficar áspero, diminua a Quantidade.",
+    },
+    PresetExplanation {
+        id: "lc.fix-neon-grass",
+        en: "Took saturation out of green and yellow and shifted green away from neon, without touching the other colours.",
+        pt: "Tirei saturação do verde e do amarelo e puxei o verde pra longe do neon, sem mexer nas outras cores.",
+    },
+    PresetExplanation {
+        id: "lc.fix-grey-sky",
+        en: "Saturation and darkness back into the blue, Dehaze and Highlights down: the grey sky gets its colour back. On a truly overcast day, turn Amount down.",
+        pt: "Saturação e profundidade de volta no azul, Remover névoa e Altas luzes pra baixo: o céu cinza recupera a cor. Em dia realmente fechado, diminua a Quantidade.",
+    },
+    PresetExplanation {
+        id: "lc.fix-shiny-face",
+        en: "Highlights down and Texture/Clarity softened, so forehead and nose shine calm down. It cannot remove a white flash spot completely.",
+        pt: "Altas luzes pra baixo e Textura/Clareza suavizadas, pra acalmar o brilho de testa e nariz. Não apaga totalmente um ponto branco de flash.",
+    },
+    PresetExplanation {
+        id: "lc.fix-blown-photo",
+        en: "Exposure, Highlights and Whites well down, Contrast back. What clipped to pure white in the file stays white — this recovers the rest.",
+        pt: "Exposição, Altas luzes e Brancos bem pra baixo, Contraste de volta. O que virou branco puro no arquivo continua branco — isso recupera o resto.",
+    },
+    PresetExplanation {
+        id: "lc.fix-hard-shadow-face",
+        en: "Shadows way up, Contrast and Clarity down: the hard shadow line on the face softens. It evens the light; it does not move the shadow.",
+        pt: "Sombras bem pra cima, Contraste e Clareza pra baixo: a linha dura da sombra no rosto suaviza. Isso iguala a luz; não move a sombra de lugar.",
+    },
+    PresetExplanation {
+        id: "lc.fix-dull-food",
+        en: "Warmed the white balance, orange/red/yellow saturation up, a little Exposure and Texture: food colours look fresh again. If the plate went yellow, turn Amount down.",
+        pt: "Esquentei o balanço de branco, subi saturação de laranja/vermelho/amarelo, um pouco de Exposição e Textura: a cor da comida volta a parecer fresca. Se o prato amarelou, diminua a Quantidade.",
+    },
+];
+
+/// The plain-words explanation of a built-in problem preset, pt-BR when `pt_br`, else English.
+/// `None` for every other preset (user presets explain themselves by their name).
+pub fn preset_explanation(id: &str, pt_br: bool) -> Option<&'static str> {
+    PROBLEM_EXPLANATIONS.iter().find(|e| e.id == id).map(|e| if pt_br { e.pt } else { e.en })
+}
+
 pub fn builtin() -> Vec<Preset> {
     vec![
+        // ---- Fix a Problem: named by the problem, first, for whoever does not know slider names yet.
+        // Each one names only the settings it changes, so Amount (0..200 %) scales exactly those, and
+        // none of them crops, masks or touches geometry: the photo stays the photo.
+        p(
+            PROBLEM_GROUP,
+            "fix-blown-sky",
+            "Blown-out Sky",
+            json!({"treatment": "color", "light": {"exposure": -0.25, "highlights": -70.0, "whites": -35.0, "shadows": 15.0}, "effects": {"dehaze": 12.0}, "mixer": {"blue": {"sat": 18.0, "lum": -18.0}, "aqua": {"lum": -8.0}}}),
+        ),
+        p(
+            PROBLEM_GROUP,
+            "fix-dark-face",
+            "Dark Face",
+            json!({"treatment": "color", "light": {"exposure": 0.35, "highlights": -25.0, "shadows": 55.0, "blacks": 10.0}, "effects": {"texture": -10.0}, "mixer": {"orange": {"sat": -5.0, "lum": 12.0}}}),
+        ),
+        p(
+            PROBLEM_GROUP,
+            "fix-yellow-cast",
+            "Yellow Cast",
+            json!({"treatment": "color", "wb": {"mode": "custom", "temp": 5800.0, "tint": -8.0}, "mixer": {"yellow": {"sat": -18.0}, "orange": {"sat": -8.0}}}),
+        ),
+        p(
+            PROBLEM_GROUP,
+            "fix-blue-cast",
+            "Blue Cast",
+            json!({"treatment": "color", "wb": {"mode": "custom", "temp": 7300.0, "tint": 6.0}, "mixer": {"blue": {"sat": -15.0}, "aqua": {"sat": -8.0}}}),
+        ),
+        p(
+            PROBLEM_GROUP,
+            "fix-lifeless",
+            "Lifeless Colours",
+            json!({"treatment": "color", "light": {"contrast": 14.0, "whites": 12.0, "blacks": -12.0}, "color": {"vibrance": 35.0, "saturation": 8.0}, "effects": {"clarity": 10.0}}),
+        ),
+        p(
+            PROBLEM_GROUP,
+            "fix-night-noise",
+            "Night Noise",
+            json!({"treatment": "color", "light": {"shadows": 10.0}, "detail": {"nr_luminance": 45.0, "nr_detail": 55.0, "nr_color": 40.0, "nr_color_detail": 50.0, "nr_color_smoothness": 60.0, "sharpen_amount": 25.0, "sharpen_masking": 60.0}}),
+        ),
+        p(
+            PROBLEM_GROUP,
+            "fix-backlit",
+            "Backlit Subject",
+            json!({"treatment": "color", "light": {"exposure": 0.2, "highlights": -55.0, "shadows": 70.0, "blacks": 15.0}, "color": {"vibrance": 10.0}, "effects": {"clarity": -5.0}}),
+        ),
+        p(
+            PROBLEM_GROUP,
+            "fix-too-dark",
+            "Too Dark",
+            json!({"treatment": "color", "light": {"exposure": 0.8, "shadows": 35.0, "whites": 15.0, "blacks": -5.0}, "detail": {"nr_luminance": 15.0, "nr_color": 20.0}}),
+        ),
+        p(
+            PROBLEM_GROUP,
+            "fix-red-skin",
+            "Red Skin",
+            json!({"treatment": "color", "wb": {"mode": "custom", "temp": 6500.0, "tint": -6.0}, "effects": {"texture": -15.0}, "mixer": {"red": {"sat": -20.0, "lum": 8.0}, "orange": {"sat": -12.0, "lum": 8.0}}}),
+        ),
+        p(
+            PROBLEM_GROUP,
+            "fix-hazy",
+            "Hazy and Washed Out",
+            json!({"treatment": "color", "light": {"contrast": 18.0, "blacks": -20.0, "highlights": -15.0}, "color": {"vibrance": 12.0}, "effects": {"dehaze": 30.0, "clarity": 15.0}}),
+        ),
+        p(
+            PROBLEM_GROUP,
+            "fix-dark-corners",
+            "Dark Corners",
+            json!({"treatment": "color", "light": {"shadows": 10.0}, "optics": {"vignetting": 55.0, "vignetting_midpoint": 35.0}}),
+        ),
+        p(
+            PROBLEM_GROUP,
+            "fix-soft",
+            "Not Sharp Enough",
+            json!({"treatment": "color", "effects": {"texture": 25.0, "clarity": 15.0}, "detail": {"sharpen_amount": 60.0, "sharpen_radius": 0.8, "sharpen_detail": 40.0, "sharpen_masking": 30.0}}),
+        ),
+        p(
+            PROBLEM_GROUP,
+            "fix-neon-grass",
+            "Neon Green Grass",
+            json!({"treatment": "color", "color": {"vibrance": -10.0}, "mixer": {"green": {"hue": 18.0, "sat": -35.0, "lum": -8.0}, "yellow": {"hue": 10.0, "sat": -20.0}}}),
+        ),
+        p(
+            PROBLEM_GROUP,
+            "fix-grey-sky",
+            "Grey Colourless Sky",
+            json!({"treatment": "color", "light": {"highlights": -35.0, "contrast": 8.0}, "color": {"vibrance": 15.0}, "effects": {"dehaze": 18.0}, "mixer": {"blue": {"sat": 25.0, "lum": -15.0}, "aqua": {"sat": 15.0, "lum": -8.0}}}),
+        ),
+        p(
+            PROBLEM_GROUP,
+            "fix-shiny-face",
+            "Shiny Face",
+            json!({"treatment": "color", "light": {"contrast": -8.0, "highlights": -30.0, "whites": -15.0}, "effects": {"texture": -25.0, "clarity": -15.0}, "mixer": {"orange": {"sat": -8.0, "lum": -5.0}}}),
+        ),
+        p(
+            PROBLEM_GROUP,
+            "fix-blown-photo",
+            "Blown-out Photo",
+            json!({"treatment": "color", "light": {"exposure": -0.9, "contrast": 10.0, "highlights": -80.0, "shadows": 10.0, "whites": -50.0}}),
+        ),
+        p(
+            PROBLEM_GROUP,
+            "fix-hard-shadow-face",
+            "Hard Shadow on Face",
+            json!({"treatment": "color", "light": {"contrast": -20.0, "highlights": -35.0, "shadows": 65.0, "blacks": 20.0}, "effects": {"texture": -10.0, "clarity": -12.0}}),
+        ),
+        p(
+            PROBLEM_GROUP,
+            "fix-dull-food",
+            "Unappetising Food",
+            json!({"treatment": "color", "wb": {"mode": "custom", "temp": 6900.0, "tint": 4.0}, "light": {"exposure": 0.2, "contrast": 8.0}, "color": {"vibrance": 25.0, "saturation": 10.0}, "effects": {"texture": 15.0, "clarity": 8.0}, "mixer": {"red": {"sat": 12.0}, "orange": {"sat": 15.0, "lum": 5.0}, "yellow": {"sat": 10.0}}}),
+        ),
         p(
             "Color",
             "warm-glow",
@@ -1176,6 +1401,38 @@ mod tests {
             let out = pr.apply(&base, 1.0);
             assert_ne!(out, base, "{} had no effect", pr.id);
         }
+    }
+
+    /// The problem presets lead the list, each with its plain-words explanation in both languages,
+    /// none of them cropping or masking (the fix must never change what the photo is of), and
+    /// Amount scaling the named settings halfway at 50 %.
+    #[test]
+    fn problem_presets_lead_with_explanations_and_amount_scales_them() {
+        let all = builtin();
+        let problems: Vec<&Preset> = all.iter().take_while(|p| p.group == PROBLEM_GROUP).collect();
+        assert_eq!(problems.len(), 18, "the problem group leads the built-ins");
+        assert_eq!(problems.len(), PROBLEM_EXPLANATIONS.len());
+        let base = lightcraft_develop::DevelopSettings::default();
+        for (pr, why) in problems.iter().zip(PROBLEM_EXPLANATIONS) {
+            assert_eq!(pr.id, why.id, "explanations stay in preset order");
+            assert!(pr.builtin);
+            assert!(!why.pt.is_empty() && !why.en.is_empty() && why.pt != why.en, "{}", pr.id);
+            assert_eq!(preset_explanation(&pr.id, true), Some(why.pt));
+            assert_eq!(preset_explanation(&pr.id, false), Some(why.en));
+            for key in ["crop", "masks", "spots", "geometry", "orientation"] {
+                assert!(pr.settings.get(key).is_none(), "{} names {key}", pr.id);
+            }
+            let (full, fell_back) = pr.apply_on_reporting(&base, &base, 1.0);
+            assert!(!fell_back.merge_failed, "{} did not merge", pr.id);
+            assert_ne!(full, base, "{} had no effect", pr.id);
+            assert_eq!(pr.apply(&base, 0.0), base, "{} at 0 % changes nothing", pr.id);
+        }
+        assert_eq!(preset_explanation("lc.warm-glow", true), None);
+        // Amount is the strength dial the explanation points at: half amount, half the shadows lift
+        let face = problems.iter().find(|p| p.id == "lc.fix-dark-face").expect("dark face preset");
+        let half = face.apply(&base, 0.5);
+        assert!((half.light.shadows - 27.5).abs() < 1e-9, "{}", half.light.shadows);
+        assert!((half.light.exposure - 0.175).abs() < 1e-9, "{}", half.light.exposure);
     }
 
     #[test]

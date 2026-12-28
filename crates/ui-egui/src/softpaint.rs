@@ -215,7 +215,11 @@ pub fn paint(primitives: &[ClippedPrimitive], textures: &dyn TextureSource, size
 }
 
 fn thread_count() -> usize {
-    if cfg!(target_arch = "wasm32") { 1 } else { std::thread::available_parallelism().map_or(1, |n| n.get()).min(16) }
+    if cfg!(target_arch = "wasm32") {
+        1
+    } else {
+        lightcraft_engine::memory::capped_render_threads(std::thread::available_parallelism().map_or(1, |n| n.get()).min(16))
+    }
 }
 
 fn paint_band(prepared: &[Prepared<'_>], band: &mut [Color32], y0: usize, w: usize) {

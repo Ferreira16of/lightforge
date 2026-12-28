@@ -8,10 +8,10 @@ use super::widgets::hint;
 use super::{LightcraftApp, Tokens};
 
 /// The section of the page's draft that holds the agent settings.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 const PAGE: &str = "integrations";
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 pub(super) fn agents_tab(app: &mut LightcraftApp, ui: &mut egui::Ui, t: &Tokens) {
     use craft::ui::patterns::preferences::SettingsDraft;
     use serde_json::{Value, json};
@@ -53,7 +53,7 @@ pub(super) fn agents_tab(app: &mut LightcraftApp, ui: &mut egui::Ui, t: &Tokens)
 
 /// The page changed `settings`: saved for the app and `lightcraft-cli mcp`, unless control input
 /// reached the page while Settings is open (an agent or a script, not the person).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 fn save(app: &mut LightcraftApp, settings: lightcraft_engine::agent_settings::AgentSettings) -> Result<(), String> {
     if app.synthetic_in_flight {
         app.agents.page_by_control = true;
@@ -65,12 +65,12 @@ fn save(app: &mut LightcraftApp, settings: lightcraft_engine::agent_settings::Ag
 }
 
 /// The browser build has no connection for agents.
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", target_os = "android"))]
 pub(super) fn agents_tab(_: &mut LightcraftApp, ui: &mut egui::Ui, t: &Tokens) {
     hint(ui, t, "AI apps work with the desktop app; the web version has no connection for them.");
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(all(test, not(target_arch = "wasm32"), not(target_os = "android")))]
 mod tests {
     use super::*;
     use craft::automation::agents::{AgentLink, AgentSwitch};

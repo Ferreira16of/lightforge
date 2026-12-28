@@ -22,7 +22,15 @@ mod fujifilm;
 pub mod heif;
 mod iptc;
 pub mod mrw;
+#[cfg(not(target_os = "android"))]
 mod psd;
+#[cfg(target_os = "android")]
+mod psd {
+    //! Stub honesto Android: sem craft-psd, PSD nao entrega EXIF/XMP.
+    pub(crate) fn parse(_bytes: &[u8]) -> Option<crate::Embedded> {
+        None
+    }
+}
 mod xmp;
 
 pub use craft_metadata::DateTime;

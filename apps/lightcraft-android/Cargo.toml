@@ -14,11 +14,30 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 log = { workspace = true }
+# Hash da biblioteca copy-in (dedup por conteudo); puro Rust, testavel no host.
+sha2 = { workspace = true }
+# Fila de exportacao persistente, backup e preset (JSON no sandbox).
+serde = { workspace = true }
+serde_json = { workspace = true }
+# Catalogo (catalogo.rs): a biblioteca copy-in alimenta a grade/editor do
+# engine. Fora do cfg Android para os testes rodarem no host; o host tambem
+# passa os numeros de memoria do aparelho direto ao engine.
+lightcraft-engine = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+# statvfs (espaco livre no restore de backup).
+libc = { workspace = true }
 
 [target.'cfg(target_os = "android")'.dependencies]
+# Re-encode da copia de compartilhamento pelo engine de codecs (sem
+# metadados): decode -> pixels -> encode novo, nunca o original.
+lightcraft-codecs = { workspace = true, default-features = false, features = ["parallel"] } # v1 sem jxl/avif/psd
+lightcraft-raster = { workspace = true }
 # Um renderizador so: wgpu/Vulkan (fallback CPU no pipeline de foto).
 eframe = { workspace = true, features = ["default_fonts", "wgpu", "android-native-activity"] }
 egui = { workspace = true }
 lightcraft-ui-egui = { workspace = true }
 android-activity = { version = "0.6", features = ["native-activity"] }
+# Mesma versao que o android-activity ja traz no Cargo.lock.
+jni = "0.22"
 winit = { version = "0.30", default-features = false, features = ["android-native-activity"] }

@@ -663,6 +663,26 @@ fn a_build_from_a_smart_preview_fallback_keeps_nothing() {
 }
 
 #[test]
+fn a_superseded_render_cancels_and_caches_nothing() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let mut s = crate::Session::with_demo();
+    let id = s.active().unwrap();
+    // cancelled before it starts (the slider already moved on): fails fast,
+    // with the cancellation error frontends drop silently, caching nothing
+    let token = Arc::new(AtomicBool::new(true));
+    let job = s.loupe_job(id, 64, 64, true).unwrap().with_cancel(token);
+    let (view_cache, view_key) = job.view_cache.clone().unwrap();
+    let result = job.run();
+    assert_eq!(result.rendered.err().as_deref(), Some(super::render::CANCELLED));
+    assert!(view_cache.get(view_key).is_none(), "a cancelled render is not kept as the view preview");
+    // the same job with a live token renders normally
+    let token = Arc::new(AtomicBool::new(false));
+    let job = s.loupe_job(id, 64, 64, true).unwrap().with_cancel(token.clone());
+    assert!(job.run().rendered.is_ok());
+    token.store(true, Ordering::Relaxed);
+}
+
+#[test]
 fn budget_evicts_least_recently_used_across_caches() {
     let img = |w: usize| Arc::new(Rgb32f::new(w, w));
     let mut m = MediaCache::default();

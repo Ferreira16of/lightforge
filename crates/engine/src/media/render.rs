@@ -68,7 +68,21 @@ pub struct RenderJob {
     /// [`VIEW_REUSE_SLACK`]). It doesn't change [`Self::request`] or the size rendered
     /// ([`Self::with_source_edge`]).
     pub source_edge: Option<usize>,
+    /// Cooperative cancellation ([`Self::with_cancel`]): set by whoever
+    /// supersedes this job (a slider drag's next draft). Checked before the
+    /// source loads, after it loads, before developing and after developing;
+    /// a cancelled job fails with [`CANCELLED`], caches nothing, and hands
+    /// back any source it decoded so the superseding job reuses it. The
+    /// develop step itself (pipeline/GPU) is not preemptible: cancellation
+    /// lands at its edges, so an obsolete render delays the new one by at
+    /// most the rest of that one step, never by a queue of stale drafts
+    /// (queued jobs for a slot already coalesce in the job pool).
+    pub cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
 }
+
+/// A render job that was superseded before it finished ([`RenderJob::cancel`]).
+/// Frontends drop this result silently: a newer job for the slot is coming.
+pub const CANCELLED: &str = "render cancelled: superseded by a newer request";
 
 /// The original's keys while this job's keys are salted for an offline Smart Preview; read first, never written.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -206,6 +220,19 @@ impl RenderJob {
     pub fn with_source_edge(mut self, edge: usize) -> Self {
         self.source_edge = Some(edge);
         self
+    }
+
+    /// Attach a cancellation token the caller sets when this job is
+    /// superseded (see [`Self::cancel`]). Does not change the result key:
+    /// the same render, cancelled or not, is the same picture.
+    pub fn with_cancel(mut self, cancel: Arc<std::sync::atomic::AtomicBool>) -> Self {
+        self.cancel = Some(cancel);
+        self
+    }
+
+    /// Has this job been superseded ([`Self::with_cancel`])?
+    pub fn cancelled(&self) -> bool {
+        self.cancel.as_ref().is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed))
     }
 
     pub fn draft(mut self) -> Self {
@@ -468,6 +495,9 @@ impl RenderJob {
 
     /// The photo's render (without slide composition).
     fn run_photo(mut self, require_thumbnail: bool, mut before_develop: Option<&mut dyn FnMut(bool) -> Result<bool, String>>) -> RenderResult {
+        if self.cancelled() {
+            return self.failed(CANCELLED.to_string());
+        }
         let keep_thumbnail = |cache: &PreviewCache, key, image| {
             if !cache.put_at(self.cache_generation, key, image) && require_thumbnail {
                 log::warn!("building previews: the grid thumbnail could not be kept");
@@ -573,6 +603,10 @@ impl RenderJob {
         };
         match source {
             Ok(source) => {
+                if self.cancelled() {
+                    // hand the decoded source back: the superseding job reuses it
+                    return RenderResult { loaded: (!was_loaded).then_some(source), ..self.failed(CANCELLED.to_string()) };
+                }
                 // the plain picture, or (Denoise amount above 0 and a denoised picture cached) the mix the amount asks for
                 let src = &source.image_for(self.settings.denoise_amount());
                 // …with AI Defringe's correction
@@ -613,6 +647,9 @@ impl RenderJob {
                     return self.failed("the source transparency does not match the image".into());
                 }
                 if let Some(input) = self.curve_input {
+                    if self.cancelled() {
+                        return RenderResult { loaded: (!was_loaded).then_some(source), ..self.failed(CANCELLED.to_string()) };
+                    }
                     // (an over-budget brush mask fails here, as below, rather than sampling a mask missing its later strokes)
                     let rendered = lightcraft_pipeline::curve_input::render(src, &info, &self.settings, &self.request, self.stages.as_deref(), input);
                     return RenderResult {
@@ -664,6 +701,9 @@ impl RenderJob {
                 let pixels_needed = self.cache.is_some()
                     || (self.view_cache.is_some() && self.request.quality == Quality::Full)
                     || (self.display.is_some() && self.slide.is_some());
+                if self.cancelled() {
+                    return RenderResult { loaded: (!was_loaded).then_some(source), ..self.failed(CANCELLED.to_string()) };
+                }
                 let frame = (self.on_screen && !pixels_needed && gpu && !request.alpha)
                     .then(|| develop_on_screen(src, &info, &self.settings, &request, self.stages.as_deref(), self.display.as_deref()))
                     .flatten();
@@ -717,6 +757,10 @@ impl RenderJob {
                     Some(OnScreen::Pixels(r, fallback)) => (r, fallback),
                     None => develop_reporting(src, &info, &self.settings, &request, self.stages.as_deref(), gpu && gpu_allowed),
                 };
+                if self.cancelled() {
+                    // superseded while developing: discard, cache nothing
+                    return RenderResult { loaded: (!was_loaded).then_some(source), ..self.failed(CANCELLED.to_string()) };
+                }
                 let size = rendered.deep.as_ref().map_or((rendered.image.width, rendered.image.height), |d| (d.width, d.height));
                 if request.alpha && !rendered.alpha.as_ref().is_some_and(|a| fits_alpha(a, size)) {
                     return self.failed("the transparency did not follow the render".into());

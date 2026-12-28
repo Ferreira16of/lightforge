@@ -127,7 +127,15 @@ pub fn menu_entries(app: &LightcraftApp) -> Vec<MenuEntry> {
         .filter(|c| !c.3.is_empty())
         .map(|(id, label, sc, m)| MenuEntry {
             id: id.to_string(),
-            label: label.to_string(),
+            // Lightforge (Android): o Sobre e do Lightforge; o GitHub e o
+            // credito a base.
+            label: if cfg!(target_os = "android") && *id == "app.about" {
+                "About Lightforge".to_string()
+            } else if cfg!(target_os = "android") && *id == "app.github" {
+                "LightCraft source code (base) on GitHub".to_string()
+            } else {
+                label.to_string()
+            },
             menu: m.split('>').map(str::to_string).collect(),
             shortcut: crate::shortcuts::binding(&app.ui.settings.keymap, id, *sc).map(str::to_string),
             enabled: ui_enabled(app, id),

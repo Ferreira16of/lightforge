@@ -15,6 +15,12 @@ pub const GITHUB: &str = "https://github.com/storytold/lightcraft";
 /// The user documentation (docs/ in the repository).
 pub const HELP: &str = "https://github.com/storytold/lightcraft/tree/main/docs";
 
+// Lightforge (Android): a marca e a comunidade ArtCraft nao fazem parte do
+// app; so fica o credito ao codigo-fonte base (MIT/Apache-2.0). Desktop e
+// web mantem a lista completa do LightCraft.
+#[cfg(target_os = "android")]
+pub const LINKS: &[(&str, &str, &str)] = &[("app.github", "LightCraft source code (base) on GitHub", GITHUB)];
+#[cfg(not(target_os = "android"))]
 pub const LINKS: &[(&str, &str, &str)] = &[
     ("app.help", "LightCraft Help", HELP),
     ("app.discord", "Join the ArtCraft Discord…", DISCORD),

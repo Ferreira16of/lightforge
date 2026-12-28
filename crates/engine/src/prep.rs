@@ -777,7 +777,7 @@ pub(crate) fn wait_for_foreground_until(stopping: impl Fn() -> bool) -> bool {
 /// Photos the background build holds at once. Both lanes share the same render threads.
 pub fn background_lanes() -> usize {
     let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
-    if cores >= 8 { 2 } else { 1 }
+    crate::memory::capped_render_threads(if cores >= 8 { 2 } else { 1 })
 }
 
 /// One worker while the user is busy, half the machine at rest. The lanes and sessions share
@@ -801,7 +801,7 @@ pub(crate) fn render_pool(light: bool) -> Result<Arc<rayon::ThreadPool>, String>
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn new_render_pool(light: bool) -> Result<Arc<rayon::ThreadPool>, String> {
     let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
-    let threads = if light { 1 } else { (cores / 2).clamp(1, 32) };
+    let threads = crate::memory::capped_render_threads(if light { 1 } else { (cores / 2).clamp(1, 32) });
     // (tests: every build has pools of its own, and many builds run at once: a few workers each show
     // that the pace changes, as a wide pool per build would only make them crowd each other out)
     #[cfg(test)]

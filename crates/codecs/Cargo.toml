@@ -15,13 +15,12 @@ lightcraft-raster = { workspace = true }
 craft-gainmap = { workspace = true }
 craft-cms = { workspace = true }
 craft-jpeg = { workspace = true }
-craft-image-codecs = { workspace = true }
 craft-sniff = { workspace = true }
 craft-media = { workspace = true }
 craft-metadata = { workspace = true }
 craft-tiff = { workspace = true }
 craft-gif = { workspace = true }
-craft-psd = { workspace = true }
+craft-psd = { workspace = true, optional = true }
 craft-heif = { workspace = true, optional = true, features = ["decode"] }
 serde = { workspace = true }
 bytemuck = { workspace = true }
@@ -34,7 +33,9 @@ craft-video = { workspace = true, optional = true }
 craft-image-codecs = { workspace = true, optional = true, features = ["avif", "threads"] }
 
 [features]
-default = ["parallel", "jxl", "avif"]
+default = ["parallel", "jxl", "avif", "psd"]
+## Photoshop PSD/PSB decode+encode. Fora da v1 Android (decisao 2026-12-27).
+psd = ["dep:craft-psd"]
 parallel = ["dep:rayon", "lightcraft-raster/parallel", "craft-jpeg/parallel"]
 ## JPEG XL decoding and encoding via the shared craft-jxl codec.
 jxl = ["dep:craft-jxl"]
@@ -56,3 +57,11 @@ craft-heif = { workspace = true, features = ["testdata"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 dhat = { workspace = true }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+craft-image-codecs = { workspace = true }
+
+[target.'cfg(target_os = "android")'.dependencies]
+# Sem jxl-encode na v1 Android (export JPEG XL fora, decisao 2026-12-27);
+# demais formatos default mantidos.
+craft-image-codecs = { workspace = true, default-features = false, features = ["dds", "dicom", "dpx", "exr", "fits", "iff", "jp2", "jpegls", "pnm", "tga", "tiff", "webp", "xpm"] }

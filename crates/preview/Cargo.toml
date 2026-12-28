@@ -11,8 +11,15 @@ workspace = true
 [dependencies]
 lightcraft-raster = { workspace = true }
 siphasher = { workspace = true }
-craft-image-codecs = { workspace = true }
 log = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
 libc = { workspace = true }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+craft-image-codecs = { workspace = true }
+
+[target.'cfg(target_os = "android")'.dependencies]
+# Sem jxl-encode na v1 Android (export JPEG XL fora, decisao 2026-12-27);
+# demais formatos default mantidos.
+craft-image-codecs = { workspace = true, default-features = false, features = ["dds", "dicom", "dpx", "exr", "fits", "iff", "jp2", "jpegls", "pnm", "tga", "tiff", "webp", "xpm"] }

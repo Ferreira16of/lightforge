@@ -208,7 +208,7 @@ impl LightcraftApp {
             edit_saves_refused: (0, Vec::new()),
             text_save_escape: false,
             control_rx: None,
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
             agents: Default::default(),
             pending_screenshots: vec![],
             pending_gestures: vec![],
@@ -311,11 +311,11 @@ impl LightcraftApp {
             sync: None,
             sync_changes: None,
             sync_run: None,
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
             immich_thumb_busy: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
             immich_task: None,
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
             immich_replies: Vec::new(),
             trash_run: None,
             trash_erase_later: Default::default(),
@@ -388,7 +388,7 @@ impl LightcraftApp {
     /// photo textures from the first render on, as `--control` does: an agent's
     /// `ui.screenshot {"headless": true}` draws them, and a texture made without one isn't remade
     /// when the launcher's switch turns on later.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
     pub fn with_agents(mut self, agents: crate::agents::Agents) -> Self {
         if agents.mcp_flag() {
             self.renderer.keep_pixels = true;
@@ -1145,7 +1145,7 @@ impl LightcraftApp {
     pub fn finish_background_file_work_at_exit(&mut self) {
         trash_run::settle_at_exit(self);
         // a Photo Server import quit in the middle leaves its downloads in the temp folder otherwise
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
         self.session.stop_immich_import_at_exit(std::time::Duration::from_secs(2));
     }
 

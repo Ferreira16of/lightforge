@@ -29,12 +29,18 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 log = { workspace = true }
 
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# Immich, updater e agentes fora da v1 Android (decisao 2026-12-27), como ja
+# estavam fora do wasm: os stubs cfg(not(wasm)) viram cfg(not(wasm), not(android)).
+[target.'cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))'.dependencies]
 lightcraft-immich = { workspace = true }
 lightcraft-codecs = { workspace = true }
 craft-update = { workspace = true }
 # Agents in the open window: the agent link host and the Settings › AI Agents page.
 craft = { workspace = true, features = ["automation-agents"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+# v1 Android sem JPEG XL/AVIF/PSD: so parallel (sem unificacao religando).
+lightcraft-codecs = { workspace = true, default-features = false, features = ["parallel"] }
 
 [dev-dependencies]
 # `ScreenshotSlot::detached` stands in for the renderer in the screenshot lifecycle tests

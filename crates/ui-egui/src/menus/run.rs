@@ -2392,6 +2392,12 @@ fn ui_commands_10(app: &mut LightcraftApp, ctx: &egui::Context, id: &str, p: &Va
             if crate::lightroom_import::is_running(app) {
                 return Some(Err("finish Lightroom catalog import before adding photos".into()));
             }
+            // Lightforge (Android): sem diálogo de arquivos por caminho —
+            // o botão Importar original abre o photo picker do sistema e
+            // a foto volta pela ponte copy-in até o catálogo/grade.
+            if p.get("paths").is_none() && crate::mobile_shell::open_gallery_import() {
+                return Some(Ok(Value::Null));
+            }
             let paths = match p.get("paths").and_then(Value::as_array) {
                 Some(a) => a.iter().filter_map(Value::as_str).map(str::to_string).collect(),
                 None => {
@@ -2451,9 +2457,9 @@ fn ui_commands_10(app: &mut LightcraftApp, ctx: &egui::Context, id: &str, p: &Va
             }
         }
         // the Immich browser (native only — the client crate does not exist in the web build)
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
         "file.importImmich" => crate::immich::open(app, p),
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(any(target_arch = "wasm32", target_os = "android"))]
         "file.importImmich" => Err("Import from Photo Server is not available in the browser build".into()),
         _ => return None,
     };
@@ -2619,8 +2625,12 @@ fn ui_commands_12(app: &mut LightcraftApp, ctx: &egui::Context, id: &str, p: &Va
         "app.showInFolders" => show_in_folders(app, ctx, p.get("id").and_then(Value::as_u64).map(lightcraft_catalog::PhotoId)),
         "app.openLogFolder" => open_log_folder(app),
         "app.discord" | "app.website" | "app.github" | "app.artcraft" | "app.help" | "app.feedback" => {
-            let url = crate::links::url_of(id).unwrap_or(crate::links::WEBSITE);
-            crate::links::open(app, url)
+            // Sem fallback: no Lightforge (Android) so app.github existe na
+            // lista; os demais ids (palette/atalho) nao abrem site nenhum.
+            match crate::links::url_of(id) {
+                Some(url) => crate::links::open(app, url),
+                None => Err(crate::i18n::tr("This link is not part of Lightforge.").into()),
+            }
         }
         "app.exportPrevious" => match app.session.last_export.clone() {
             Some(prev) => export_previous(app, ctx, prev),

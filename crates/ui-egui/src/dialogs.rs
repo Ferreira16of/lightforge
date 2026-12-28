@@ -262,7 +262,7 @@ pub(crate) fn prepare(app: &LightcraftApp, ui: &mut egui::Ui) {
 fn dialog_width(dlg: &Dialog) -> f32 {
     match dlg {
         Dialog::Import { .. } => crate::import::DIALOG_SIZE[0],
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
         Dialog::Immich { .. } => 780.0,
         Dialog::SmartRules { .. } => 680.0,
         Dialog::AllMetadata { .. } => 620.0,
@@ -769,7 +769,7 @@ struct Closing<'a> {
 /// Stop the Immich dialog's own active import without closing it: no new transfers start, and
 /// the downloads that already finished still join the library. `false` when the dialog does not
 /// own an active import (an automation run is not its to stop).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 pub(crate) fn cancel_immich_import(app: &mut LightcraftApp) -> bool {
     crate::immich::cancel_owned_import(app)
 }
@@ -851,7 +851,7 @@ fn settle_dialog(app: &mut LightcraftApp, ctx: &egui::Context, mut dlg: Dialog, 
     }
     // The Immich footer's Cancel (like Esc or the backdrop) must not throw away downloads that
     // are still joining the library: stop the run and keep the dialog until it finishes.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
     if close && matches!(dlg, Dialog::Immich { .. }) && cancel_immich_import(app) {
         close = false;
         ctx.request_repaint();
@@ -869,7 +869,7 @@ fn settle_dialog(app: &mut LightcraftApp, ctx: &egui::Context, mut dlg: Dialog, 
         app.review_listed = None;
     }
     // closing the Immich dialog stops a running import first (completed batches stay imported)
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
     if close && matches!(dlg, Dialog::Immich { .. }) {
         crate::immich::close(app);
     }
@@ -929,7 +929,7 @@ fn dialog_title(app: &LightcraftApp, dlg: &Dialog) -> String {
         Dialog::RenameAlbum { .. } => "Rename Album",
         Dialog::Rename { .. } => "Rename Photos",
         Dialog::Import { .. } => "Import Photos",
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
         Dialog::Immich { .. } => "Import from Photo Server",
         Dialog::LightroomResult { .. } => "Lightroom Catalog Import",
         Dialog::LabelNames { .. } => "Edit Color Label Names",
@@ -984,6 +984,7 @@ fn dialog_title(app: &LightcraftApp, dlg: &Dialog) -> String {
         // (nothing to download from in this build: the dialog explains the manual install)
         Dialog::SamModel { .. } if sam_by_hand(&app.session.segmenter) => "Install the SAM 3 Model",
         Dialog::SamModel { .. } => "Download the SAM 3 Model?",
+        Dialog::About if cfg!(target_os = "android") => "About Lightforge",
         Dialog::About => "About LightCraft",
         Dialog::Shortcuts => "Keyboard Shortcuts",
         Dialog::ViewOptions => "View Options",
@@ -1026,7 +1027,7 @@ fn cancel_label(app: &LightcraftApp, dlg: &Dialog, sam: &SamState) -> &'static s
         Dialog::SamModel { .. } | Dialog::LensDatabase { .. } => "Not Now",
         Dialog::LightroomResult { .. } => "Close",
         // the Immich dialog's left button closes it once its import has run its course
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
         Dialog::Immich { .. } if app.immich_task.as_ref().is_some_and(|t| t.import_done) => "Close",
         _ => "Cancel",
     }
@@ -1041,7 +1042,7 @@ fn ok_label(app: &LightcraftApp, dlg: &Dialog, informational: bool, sam: &SamSta
         }
         Dialog::SamModel { .. } => sam_ok_label(dlg, sam).to_string(),
         // the Immich dialog carries its own Import button (its grid selection is its input)
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
         Dialog::Immich { .. } => String::new(),
         _ => fixed_ok_label(app, dlg, informational).to_string(),
     }
@@ -1074,7 +1075,7 @@ fn fixed_ok_label(app: &LightcraftApp, dlg: &Dialog, informational: bool) -> &'s
         // worded with a count or by the SAM state: `ok_label` builds them
         Dialog::Import { .. } | Dialog::Export { .. } | Dialog::SamModel { .. } => "",
         // the Immich dialog's confirm label is its own Import button (`ok_label` says "")
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
         Dialog::Immich { .. } => "",
         Dialog::LightroomResult { first: Some(_), .. } => "Show in Library",
         Dialog::ContactSheet { .. } => "Choose PDF…",
@@ -1225,7 +1226,7 @@ fn confirmed(app: &mut LightcraftApp, ctx: &egui::Context, dlg: &mut Dialog) -> 
             app.toast(ctx, e)
         }
         // the Immich dialog stays open too — the reason goes to its own error line as well
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
         Err(e) if matches!(dlg, Dialog::Immich { .. }) => app.toast(ctx, e),
         // nothing could go to the Trash: say why (the photos and their files are as they were)
         Err(e) if matches!(dlg, Dialog::TrashFiles(_)) => {
@@ -1323,7 +1324,7 @@ fn prompt_verb(command: &str) -> &'static str {
 /// downloads; the Immich dialog, which becomes a progress window).
 pub fn keeps_open(app: &LightcraftApp, dlg: &Dialog) -> bool {
     let keep = matches!(dlg, Dialog::SamModel { .. }) && !app.session.segmenter.installed();
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
     let keep = keep || matches!(dlg, Dialog::Immich { .. });
     keep
 }
@@ -2591,6 +2592,21 @@ pub(crate) fn show_root(app: &mut LightcraftApp, root: &mut egui::Ui, blocked: b
         Some(commit) => format!("{} · Nightly build {}", crate::channel::display_version(), &commit[..commit.len().min(12)]),
         None => crate::channel::display_version(),
     };
+    // Lightforge (Android): marca propria, credito a base LightCraft
+    // (MIT/Apache-2.0) e as fontes OFL, sem comunidade/site ArtCraft. Os
+    // textos completos das licencas vao no pacote (assets/licenses).
+    #[cfg(target_os = "android")]
+    let info = AboutInfo::new(
+        crate::channel::name(),
+        crate::i18n::tr("Reveal and organize your photos on your phone."),
+        version,
+    )
+    .links([AboutLink::new(crate::i18n::tr("LightCraft source code (base) on GitHub"), crate::links::GITHUB)])
+    .built_with(crate::i18n::tr_format!(
+        "Based on LightCraft (MIT OR Apache-2.0). Fonts: {} (OFL). Full license texts ship in the app package (assets/licenses).",
+        crate::theme::font_credits(app.chinese_font.is_some())
+    ));
+    #[cfg(not(target_os = "android"))]
     let info = AboutInfo::new(crate::channel::name(), crate::i18n::tr("A clean-room, pure-Rust photo library and raw developer."), version)
         .community(AboutLink::new(crate::i18n::tr("Join the ArtCraft Discord"), crate::links::DISCORD))
         .links([
@@ -2686,7 +2702,7 @@ fn dialog_content(app: &mut LightcraftApp, ui: &mut egui::Ui, t: &Tokens, body_m
         Dialog::Merge { opts } => crate::merge::body(app, ui, opts),
         Dialog::MergeResult { summary, omitted } => crate::merge::result_body(ui, summary, omitted),
         Dialog::Import { opts } => crate::import::body(app, ui, opts),
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
         Dialog::Immich { opts } => crate::immich::body(app, ui, opts),
         // (Settings is never taller than `body_max`, so the scroll area round it never
         // scrolls: its tab bar stays put and its pages scroll by themselves)

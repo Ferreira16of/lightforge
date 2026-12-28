@@ -229,24 +229,39 @@ pub struct ExportPreset {
 /// The built-in export presets (File → Export with Preset).
 ///
 /// A preset sets output options (format, quality, size, colour space, sharpening, metadata), never a
-/// crop. "Instagram Story / Reel" therefore applies no crop to 9:16: it sets a 1920 px long edge only, so
-/// a 3:2 photo exports at 1920 × 1280. The export options have no crop-to-aspect setting; a photo's own
-/// crop is the only way to change its shape before export.
+/// crop. "Instagram Story / Reel" therefore applies no crop to 9:16: it fits the photo inside
+/// 1080 × 1920, so a 3:2 photo exports at 1080 × 720. The export options have no crop-to-aspect
+/// setting; a photo's own crop is the only way to change its shape before export (the social
+/// presets carry the expected aspect as guidance for the UI, see [`super::social`]).
+///
+/// The sharing destinations (Instagram, WhatsApp, lab print) come from
+/// [`super::social::social_presets`], the single source for their sizes and
+/// their share-safe metadata policy (copyright only, location removed).
 pub fn builtin_presets() -> Vec<ExportPreset> {
     let p = |name: &str, params: serde_json::Value| ExportPreset { name: name.into(), params };
-    vec![
+    let mut presets = vec![
         p("JPEG (Small)", serde_json::json!({"format": "jpeg", "quality": 85, "longEdge": 2048, "colorSpace": "srgb"})),
         p("JPEG (Large)", serde_json::json!({"format": "jpeg", "quality": 92, "longEdge": 0, "colorSpace": "srgb"})),
         p("Original + Settings", serde_json::json!({"format": "original"})),
         p("DNG", serde_json::json!({"format": "dng"})),
-        p("Instagram Feed", serde_json::json!({"format": "jpeg", "quality": 85, "longEdge": 1080, "colorSpace": "srgb", "sharpen": "screen"})),
-        p(
-            "Instagram Story / Reel",
-            serde_json::json!({"format": "jpeg", "quality": 85, "longEdge": 1920, "colorSpace": "srgb", "sharpen": "screen"}),
-        ),
-        p("Web / Portfolio", serde_json::json!({"format": "jpeg", "quality": 85, "longEdge": 2048, "colorSpace": "srgb", "metadata": "copyright"})),
-        p("Full Resolution Master", serde_json::json!({"format": "jpeg", "quality": 95, "longEdge": 0, "colorSpace": "displayP3"})),
-    ]
+    ];
+    presets.extend(super::social::social_presets().iter().map(|s| s.as_export_preset()));
+    presets.push(p(
+        "Web / Portfolio",
+        serde_json::json!({"format": "jpeg", "quality": 85, "longEdge": 2048, "colorSpace": "srgb", "metadata": "copyright", "removeLocation": true}),
+    ));
+    // The watermark rides in the export preset, where the format already carries it
+    // (`ExportOptions.watermark`): a develop preset's settings are develop settings only, so a
+    // watermark named there would apply to nothing. The text is the photo's own copyright
+    // metadata (`{copyright}` with photo tags): a photo without it exports with no lettering,
+    // never with an invented name. Fill Copyright in the metadata (or a metadata preset) first.
+    presets.push(p(
+        "JPEG with Watermark",
+        serde_json::json!({"format": "jpeg", "quality": 90, "longEdge": 2048, "colorSpace": "srgb", "sharpen": "screen", "metadata": "copyright", "removeLocation": true,
+            "watermark": {"text": "{copyright}", "photoTags": true, "anchor": "bottomRight", "size": 0.03, "opacity": 0.75, "insetX": 0.025, "insetY": 0.025, "shadow": true}}),
+    ));
+    presets.push(p("Full Resolution Master", serde_json::json!({"format": "jpeg", "quality": 95, "longEdge": 0, "colorSpace": "displayP3"})));
+    presets
 }
 
 /// Output sharpening target (applied after resizing, in display-encoded values).

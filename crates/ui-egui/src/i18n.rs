@@ -116,27 +116,46 @@ macro_rules! language_table {
     };
 }
 
+// v1 Android: pt-BR primeiro (decisao 2026-12-27) — os outros catalogos nao
+// entram no APK; escolher outro idioma cai no ingles (fallback honesto) ate
+// os catalogos voltarem como download/pacote. Desktop/web embutem todos.
+#[cfg(target_os = "android")]
+macro_rules! catalogo {
+    ("../locales/pt-br.json") => {
+        include_str!("../locales/pt-br.json")
+    };
+    ($path:literal) => {
+        ""
+    };
+}
+#[cfg(not(target_os = "android"))]
+macro_rules! catalogo {
+    ($path:literal) => {
+        include_str!($path)
+    };
+}
+
 // The source language, then one entry per translation: code, endonym, ISO 15924 script, embedded
 // catalog (`locales/<code>.json`).
 language_table! {
     En, "en";
-    ZhHans, "zh-hans", "简体中文", "Hans", include_str!("../locales/zh-hans.json");
-    ZhHant, "zh-hant", "繁體中文（台灣）", "Hant", include_str!("../locales/zh-hant.json");
-    Ja, "ja", "日本語", "Jpan", include_str!("../locales/ja.json");
-    PtBr, "pt-br", "Português (Brasil)", "Latn", include_str!("../locales/pt-br.json");
-    Es, "es", "Español", "Latn", include_str!("../locales/es.json");
-    De, "de", "Deutsch", "Latn", include_str!("../locales/de.json");
-    Ru, "ru", "Русский", "Cyrl", include_str!("../locales/ru.json");
-    Fr, "fr", "Français", "Latn", include_str!("../locales/fr.json");
-    Uk, "uk", "Українська", "Cyrl", include_str!("../locales/uk.json");
-    Pl, "pl", "Polski", "Latn", include_str!("../locales/pl.json");
-    Cs, "cs", "Čeština", "Latn", include_str!("../locales/cs.json");
-    It, "it", "Italiano", "Latn", include_str!("../locales/it.json");
-    Ka, "ka", "ქართული", "Geor", include_str!("../locales/ka.json");
-    Sv, "sv", "Svenska", "Latn", include_str!("../locales/sv.json");
-    Fi, "fi", "Suomi", "Latn", include_str!("../locales/fi.json");
-    Id, "id", "Bahasa Indonesia", "Latn", include_str!("../locales/id.json");
-    Vi, "vi", "Tiếng Việt", "Latn", include_str!("../locales/vi.json");
+    ZhHans, "zh-hans", "简体中文", "Hans", catalogo!("../locales/zh-hans.json");
+    ZhHant, "zh-hant", "繁體中文（台灣）", "Hant", catalogo!("../locales/zh-hant.json");
+    Ja, "ja", "日本語", "Jpan", catalogo!("../locales/ja.json");
+    PtBr, "pt-br", "Português (Brasil)", "Latn", catalogo!("../locales/pt-br.json");
+    Es, "es", "Español", "Latn", catalogo!("../locales/es.json");
+    De, "de", "Deutsch", "Latn", catalogo!("../locales/de.json");
+    Ru, "ru", "Русский", "Cyrl", catalogo!("../locales/ru.json");
+    Fr, "fr", "Français", "Latn", catalogo!("../locales/fr.json");
+    Uk, "uk", "Українська", "Cyrl", catalogo!("../locales/uk.json");
+    Pl, "pl", "Polski", "Latn", catalogo!("../locales/pl.json");
+    Cs, "cs", "Čeština", "Latn", catalogo!("../locales/cs.json");
+    It, "it", "Italiano", "Latn", catalogo!("../locales/it.json");
+    Ka, "ka", "ქართული", "Geor", catalogo!("../locales/ka.json");
+    Sv, "sv", "Svenska", "Latn", catalogo!("../locales/sv.json");
+    Fi, "fi", "Suomi", "Latn", catalogo!("../locales/fi.json");
+    Id, "id", "Bahasa Indonesia", "Latn", catalogo!("../locales/id.json");
+    Vi, "vi", "Tiếng Việt", "Latn", catalogo!("../locales/vi.json");
 }
 
 impl Locale {

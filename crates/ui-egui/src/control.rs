@@ -239,12 +239,12 @@ pub fn inspect(app: &LightcraftApp, ctx: &egui::Context) -> Value {
     })
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 fn agents_json(app: &LightcraftApp) -> Value {
     app.agents.inspect()
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", target_os = "android"))]
 fn agents_json(_: &LightcraftApp) -> Value {
     Value::Null
 }
@@ -260,19 +260,19 @@ pub fn memory(app: &LightcraftApp) -> Value {
 }
 
 /// The Immich dialog's workers (`ui.inspect` → `immich`); the browser build talks to no server.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 fn immich_status(app: &LightcraftApp) -> Option<Value> {
     app.immich_task.as_ref().map(|t| t.status_for(&app.session))
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", target_os = "android"))]
 fn immich_status(_app: &LightcraftApp) -> Option<Value> {
     None
 }
 
 /// The engine's background `immich.import` job, whoever started it (`ui.inspect` →
 /// `immichImport`), keyed by the `jobId` the command returned.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 fn immich_import_status(app: &LightcraftApp) -> Option<Value> {
     app.session.immich_import.as_ref().map(|j| {
         json!({
@@ -286,7 +286,7 @@ fn immich_import_status(app: &LightcraftApp) -> Option<Value> {
     })
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", target_os = "android"))]
 fn immich_import_status(_app: &LightcraftApp) -> Option<Value> {
     None
 }
@@ -505,12 +505,12 @@ fn dialog_stays_open<T>(app: &LightcraftApp, d: &crate::state::Dialog, r: &Resul
 }
 
 /// Whether `d` is the Immich import, which stays open on an error; the browser build has none.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 fn keeps_photo_server_open(d: &crate::state::Dialog) -> bool {
     matches!(d, crate::state::Dialog::Immich { .. })
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", target_os = "android"))]
 fn keeps_photo_server_open(_d: &crate::state::Dialog) -> bool {
     false
 }
@@ -598,7 +598,7 @@ fn on_worker(app: &mut LightcraftApp, ctx: &egui::Context, id: &str, params: &Va
             }
         }
     }
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
     if id.starts_with("immich.")
         && let Some(started) = crate::immich::ask(app, ctx, id, params, req.reply.clone())
     {
@@ -691,7 +691,7 @@ fn confirm_dialog(app: &mut LightcraftApp, ctx: &egui::Context) -> Outcome {
             {
                 // `start_import` leaves the error line to its caller, and this handler holds the
                 // dialog it is confirming: a successful retry clears it here, a refusal shows why.
-                #[cfg(not(target_arch = "wasm32"))]
+                #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
                 if let crate::state::Dialog::Immich { opts } = &mut d {
                     opts.error = r.as_ref().err().cloned();
                 }
@@ -707,7 +707,7 @@ fn confirm_dialog(app: &mut LightcraftApp, ctx: &egui::Context) -> Outcome {
 fn cancel_dialog(app: &mut LightcraftApp, ctx: &egui::Context) -> Outcome {
     // closing the Immich dialog stops a running import first; an active one instead
     // takes the same cancellation path as its Cancel button, keeping completed downloads
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
     if matches!(app.ui.dialog, Some(crate::state::Dialog::Immich { .. })) {
         if crate::dialogs::cancel_immich_import(app) {
             ctx.request_repaint();

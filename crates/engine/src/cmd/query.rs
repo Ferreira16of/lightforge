@@ -571,8 +571,22 @@ pub fn specs() -> Vec<CommandSpec> {
                     .collect(),
             ))
         }),
-        cmd!(read "presets.list", "List Presets", [], None, "{}", always, |s, _| {
-            Ok(Value::Array(s.presets.iter().map(|p| json!({"id": p.id, "name": p.name, "group": p.group, "favorite": p.favorite, "builtin": p.builtin})).collect()))
+        cmd!(read "presets.list", "List Presets", [], None, "{} — every preset (built-in problem presets first, with description/descriptionPtBr: what they changed, in plain words)", always, |s, _| {
+            Ok(Value::Array(
+                s.presets
+                    .iter()
+                    .map(|p| {
+                        let mut v = json!({"id": p.id, "name": p.name, "group": p.group, "favorite": p.favorite, "builtin": p.builtin});
+                        if let (Some(en), Some(pt)) =
+                            (crate::presets::preset_explanation(&p.id, false), crate::presets::preset_explanation(&p.id, true))
+                        {
+                            v["description"] = json!(en);
+                            v["descriptionPtBr"] = json!(pt);
+                        }
+                        v
+                    })
+                    .collect(),
+            ))
         }),
         cmd!(read "profiles.list", "List Profiles", [], None, "{} — every profile (built-in, then measured camera looks with their camera model, then imported LUTs and XMP profiles marked `imported`; colorTable: supported | notSupported | missing | unreadable for an XMP profile with a colour table, tableError, curveAssumed, cameraModel, and all of it in words as note) with its group and favourite flag", always, |s, _| {
             let favorite = |id: &str| s.profile_favorites.iter().any(|f| f == id);
@@ -608,7 +622,7 @@ pub fn specs() -> Vec<CommandSpec> {
         cmd!(read "library.memory", "Memory Usage", [], None, "{} — bytes held by each cache (decoded sources, rendered previews, GPU buffers; heap when instrumented), and the catalog's photo records beside them", always, |s, _| {
             Ok(serde_json::to_value(s.memory_report()).unwrap_or_default())
         }),
-        cmd!(query "app.memoryBudget", "Memory Budget", [], None, "{mb?: number} — the process's memory budget shared by the caches, in MB; returns the memory report. Missing: report only. 0: automatic, a quarter of RAM or of the cgroup memory limit, at most 1536 MB (under a small limit it can be below 64 MB). 64..1048576: that many MB", always, |s, p| {
+        cmd!(query "app.memoryBudget", "Memory Budget", [], None, "{mb?: number} — the process's memory budget shared by the caches, in MB; returns the memory report. Missing: report only. 0: automatic, a quarter of RAM or of the cgroup memory limit, at most 1536 MB (under a small limit it can be below 64 MB), or the phone's device envelope on Android. 64..1048576: that many MB", always, |s, p| {
             if let Some(mb) = p.get("mb").and_then(Value::as_f64) {
                 if mb == 0.0 {
                     s.reset_memory_budget();

@@ -2,6 +2,43 @@ plugins {
     id 'com.android.application'
 }
 
+// Licencas dentro do APK (assets/licenses/), copiadas das fontes canonicas
+// do repo a cada build: nada duplicado no git, nada dessincronizado. O
+// Lightforge e baseado no LightCraft (MIT ou Apache-2.0); a fonte Inter e
+// OFL e os icones Lucide sao ISC. A tela Sobre cita o credito e aponta
+// para estes textos completos.
+def repoRoot = file("$rootDir/../..")
+def licencasGeradas = layout.buildDirectory.dir('generated/lightforgeAssets')
+tasks.register('copiarLicencas', Copy) {
+    description = 'Copia NOTICE/licencas canonicas do repo para assets/licenses do APK.'
+    from(repoRoot) {
+        include 'NOTICE', 'LICENSE-MIT', 'LICENSE-APACHE'
+        into 'licenses'
+    }
+    from(new File(repoRoot, 'assets')) {
+        include 'ATTRIBUTION.md'
+        into 'licenses'
+    }
+    from(new File(repoRoot, 'assets/fonts')) {
+        include 'OFL-Inter.txt'
+        into 'licenses'
+    }
+    from(new File(repoRoot, 'assets/licenses')) {
+        include 'ISC-Lucide.txt'
+        into 'licenses'
+    }
+    into licencasGeradas
+    // Falha alto se uma fonte sumir: APK sem licenca nao sai em silencio.
+    doFirst {
+        ['NOTICE', 'LICENSE-MIT', 'LICENSE-APACHE', 'assets/ATTRIBUTION.md',
+         'assets/fonts/OFL-Inter.txt', 'assets/licenses/ISC-Lucide.txt'].each { caminho ->
+            if (!new File(repoRoot, caminho).isFile()) {
+                throw new GradleException("Licenca canonica ausente: $caminho")
+            }
+        }
+    }
+}
+
 android {
     namespace 'br.ferreira.lightforge'
     compileSdk 35
@@ -9,12 +46,25 @@ android {
     // build reproduzivel na toolchain local em ~/workspace/toolchains.
     ndkVersion '27.2.12479018'
 
+    sourceSets {
+        main {
+            assets.srcDirs += [licencasGeradas]
+        }
+    }
+
     defaultConfig {
-        // applicationId provisorio pessoal; identidade propria definitiva
-        // antes de qualquer publicacao (marca ArtCraft nao e open source).
+        // Identidade propria definitiva do Lightforge (a marca ArtCraft nao
+        // e open source; o codigo base LightCraft e MIT/Apache-2.0).
+        // Trocar applicationId depois = app novo, biblioteca local perdida.
         applicationId 'br.ferreira.lightforge'
         minSdk 26
         targetSdk 35
+        // REGRA versionCode (monotonica, sem excecao): inteiro que so sobe,
+        // +1 a cada APK que sai desta maquina (entregue ao Anthony, loja ou
+        // teste externo), nunca reutilizar nem diminuir; rebuild local de
+        // desenvolvimento pode repetir o mesmo numero. versionName acompanha:
+        // <versao-base>-lightforge.<n>, com <n> subindo junto. Historico:
+        // 1 = 0.24.0-lightforge.1 (primeiro APK). Proximo APK entregue = 2.
         versionCode 1
         versionName '0.24.0-lightforge.1'
         ndk {
@@ -30,16 +80,24 @@ android {
         }
         release {
             minifyEnabled false
-            // Assinatura de release entra na fase de release, com backup da
-            // chave; trocar a chave depois obriga desinstalar e perder a
-            // biblioteca local.
+            // Sem keystore por enquanto (decisao registrada): assinatura de
+            // release entra na fase de release, com backup da chave; trocar
+            // a chave depois obriga desinstalar e perder a biblioteca local.
         }
     }
 
     packaging {
         jniLibs {
-            // .so extraida no disco: o NativeActivity carrega por nome e o
-            // alinhamento de pagina de 16 KB e garantido no link Rust.
+            // Empacotamento COMPRIMIDO (meta 35-60 MB do APK): legacy=true
+            // = .so DEFLATED no APK + extractNativeLibs=true no manifest
+            // (extraido na instalacao). Medido 2026-12-28: .so cru
+            // 69,52 MB -> APK ~28 MB comprimido, contra 69,94 MB stored.
+            // Preco: disco instalado maior (APK + .so extraido). A rota
+            // moderna (false = .so stored/alinhado, mmap direto, sem
+            // extrair) so fecha a meta via AAB/Play, que comprime na
+            // entrega; canal/chave release nao decididos, nao trocar
+            // sem essa decisao. Alinhamento de pagina de 16 KB do .so
+            // vem do link Rust (-z max-page-size=16384).
             useLegacyPackaging true
         }
     }
@@ -47,5 +105,10 @@ android {
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
+        encoding 'UTF-8'
     }
+}
+
+tasks.named('preBuild').configure {
+    dependsOn 'copiarLicencas'
 }

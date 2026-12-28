@@ -666,21 +666,9 @@ pub(crate) fn shape_alpha_with(
         }
         MaskShape::Sky => {
             let (img, log_l) = guide?;
-            // Classical sky heuristic until the segmenter lands (M12): bright, smooth, blue-ish or
-            // unsaturated, and connected to the top of the frame.
-            let m = frame.out_to_mask(w, h);
-            for_rows(&mut out.data, w, |y, row| {
-                let (Some(cs), Some(ls)) = (img.data.get(y * w..y * w + row.len()), log_l.data.get(y * w..y * w + row.len())) else { return };
-                for (x, (v, (c, l))) in row.iter_mut().zip(cs.iter().zip(ls)).enumerate() {
-                    let n = m.apply(Point::new(x as f64 + 0.5, y as f64 + 0.5));
-                    let c = c.map(|v| v * gain);
-                    let l = l + ev;
-                    let blue = (c[2] - c[0]).max(0.0) / (c[2] + 1e-4);
-                    let top = 1.0 - smooth(0.25, 0.7, n.y as f32);
-                    *v = top * smooth(-3.5, -1.0, l) * (0.4 + 0.6 * smooth(0.0, 0.3, blue).max(smooth(0.0, 1.5, l)));
-                }
-            });
-            smooth_plane(&mut out, 0.01 * frame_px(frame, w));
+            // Light on-device heuristic (no model/download): per-pixel sky score, connected
+            // to the top of the frame, guided-filter edge. See `leve`.
+            out = leve::ceu(img, log_l, frame, w, h, gain, ev);
         }
         MaskShape::Object { seg, detail, edge, .. } | MaskShape::Prompt { seg, detail, edge, .. } if seg.is_some() || !detail.is_empty() => {
             // Edge: below 0 a steeper transition (up to 8× the logits), above 0 feathered (up to
@@ -696,20 +684,10 @@ pub(crate) fn shape_alpha_with(
         MaskShape::Object { hint, .. } if hint.is_empty() => {}
         MaskShape::Prompt { .. } => {}
         MaskShape::Subject | MaskShape::Object { .. } | MaskShape::People { .. } => {
-            let (_, log_l) = guide?;
-            // Saliency heuristic: centre-weighted local contrast (replaced by the segmenter in M12).
-            let m = frame.out_to_mask(w, h);
-            let blur = lightcraft_raster::blur::gaussian(log_l, 0.03 * frame_px(frame, w));
-            for_rows(&mut out.data, w, |y, row| {
-                let (Some(ls), Some(bs)) = (log_l.data.get(y * w..y * w + row.len()), blur.data.get(y * w..y * w + row.len())) else { return };
-                for (x, (v, (l, b))) in row.iter_mut().zip(ls.iter().zip(bs)).enumerate() {
-                    let n = m.apply(Point::new(x as f64 + 0.5, y as f64 + 0.5));
-                    let d = (((n.x - 0.5) / 0.35).powi(2) + ((n.y - 0.55) / 0.4).powi(2)).sqrt() as f32;
-                    let contrast = (l - b).abs();
-                    *v = (1.0 - smooth(0.6, 1.0, d)) * (0.5 + 0.5 * smooth(0.05, 0.6, contrast));
-                }
-            });
-            smooth_plane(&mut out, 0.015 * frame_px(frame, w));
+            let (img, log_l) = guide?;
+            // Light on-device heuristic (no model/download): differs-from-border-background
+            // + local contrast, connected components, guided-filter edge. See `leve`.
+            out = leve::assunto(img, log_l, frame, w, h);
         }
         MaskShape::Background => {
             let mut s = shape_alpha_with(&MaskShape::Subject, frame, w, h, guide, ev, mattes)?;
@@ -1489,6 +1467,8 @@ pub(crate) fn rasterize_brush(strokes: &[BrushStroke], frame: &Frame, guide: Opt
     }
     Some(())
 }
+
+mod leve;
 
 #[cfg(test)]
 mod tests;

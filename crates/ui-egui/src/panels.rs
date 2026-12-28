@@ -152,7 +152,10 @@ pub(crate) fn shown_toast(ui: &crate::state::UiState, now: f64) -> Option<(Strin
 /// toast over a dialog is veiled by it, as the backdrop veils it.)
 pub fn toast(app: &mut LightcraftApp, ctx: &egui::Context) {
     let now = app.tick_now();
-    if app.ui.toast.as_ref().is_some_and(|(_, until, _)| now > *until) {
+    // Lightforge compacto: aviso persistente com "Entendi" — não expira
+    // sozinho (no celular ele some antes de ser lido); tocar nele dispensa.
+    let persistent = crate::mobile_shell::single_panel(ctx);
+    if !persistent && app.ui.toast.as_ref().is_some_and(|(_, until, _)| now > *until) {
         app.ui.toast = None;
     }
     if app.ui.kept_wb_toast.as_ref().is_some_and(|(_, until)| now > *until) {
@@ -161,14 +164,20 @@ pub fn toast(app: &mut LightcraftApp, ctx: &egui::Context) {
     if app.ui.metadata_failed_toast.as_ref().is_some_and(|(_, until)| now > *until) {
         app.ui.metadata_failed_toast = None;
     }
-    let Some((text, until)) = shown_toast(&app.ui, now) else { return };
+    let shown = if persistent {
+        app.ui.toast.as_ref().map(|(text, until, _)| (text.clone(), *until)).or_else(|| shown_toast(&app.ui, now))
+    } else {
+        shown_toast(&app.ui, now)
+    };
+    let Some((text, until)) = shown else { return };
+    let text = if persistent { format!("{text}\n{}", crate::i18n::tr("Got it")) } else { text };
     let ends = [app.ui.toast.as_ref().map(|t| t.1), app.ui.kept_wb_toast.as_ref().map(|t| t.1), app.ui.metadata_failed_toast.as_ref().map(|t| t.1)]
         .map(|e| e.map_or(0, f64::to_bits));
     let label = app.ui.toast.as_ref().and_then(|(_, _, label)| *label);
     let Some(canvas) = app.canvas_rect else { return };
     // a slideshow's playback controls sit at the bottom: the toast goes to the top there, clear of them
     let y = if app.ui.slideshow.is_some() { canvas.top() + TOAST_EDGE_OFFSET } else { canvas.bottom() - TOAST_EDGE_OFFSET };
-    let fade = ((until - now) / TOAST_FADE_SECONDS).clamp(0.0, 1.0) as f32;
+    let fade = if persistent { 1.0 } else { ((until - now) / TOAST_FADE_SECONDS).clamp(0.0, 1.0) as f32 };
     let (galley, rect, background, foreground) = toast_layout(ctx, text.clone(), label, fade, canvas, y);
     use craft::ui::runtime::overlay::{OpenFilter, any_open};
     let under = any_open(ctx, OpenFilter::Any) || egui::Popup::is_any_open(ctx);

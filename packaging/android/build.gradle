@@ -1,4 +1,4 @@
-// Raiz do projeto Android do LightCraft (fork pessoal, nao publicado).
+// Raiz do projeto Android do Lightforge (br.ferreira.lightforge).
 plugins {
     id 'com.android.application' version '8.7.3' apply false
 }

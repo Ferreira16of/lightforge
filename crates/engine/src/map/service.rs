@@ -129,7 +129,7 @@ pub trait Transport: Send + Sync {
 /// HTTPS through `lightcraft-fetch` (pure Rust, rustls), with connect and stall timeouts, and a
 /// limit on the whole body: the stall timeout restarts with each read, so a server sending a few
 /// bytes now and then would otherwise hold one of the two network slots until the size cap.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 #[derive(Clone, Debug)]
 pub struct HttpTransport {
     pub connect_timeout: Duration,
@@ -138,14 +138,14 @@ pub struct HttpTransport {
     pub body_timeout: Duration,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 impl Default for HttpTransport {
     fn default() -> Self {
         HttpTransport { connect_timeout: Duration::from_secs(10), stall_timeout: Duration::from_secs(15), body_timeout: Duration::from_secs(60) }
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 impl Transport for HttpTransport {
     fn get(&self, url: &str, headers: &[(&'static str, String)], max_body: usize, cancel: &AtomicBool) -> Result<HttpResponse, TransportError> {
         use lightcraft_fetch::http;
@@ -188,7 +188,7 @@ impl Transport for HttpTransport {
 /// The response headers the tile service reads, from `all` (every value of a header, in order):
 /// the `Cache-Control` lines joined into one list (a `no-store` on a second line counts), the
 /// others' first value.
-#[cfg(any(test, not(target_arch = "wasm32")))]
+#[cfg(any(test, all(not(target_arch = "wasm32"), not(target_os = "android"))))]
 pub(super) fn kept_headers<'a>(all: impl Fn(&str) -> Vec<&'a str>) -> Vec<(String, String)> {
     ["cache-control", "expires", "date", "etag", "last-modified", "retry-after", "content-type"]
         .iter()
@@ -507,10 +507,10 @@ impl TileService {
         } else {
             cache_root.and_then(|root| TileCache::new(root, &source.cache_id(), cache_cap).map_err(|e| log::warn!("map: no tile cache: {e}")).ok())
         };
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
         let transport: Option<Arc<dyn Transport>> =
             (online && !source.is_offline()).then(|| Arc::new(HttpTransport::default()) as Arc<dyn Transport>);
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(any(target_arch = "wasm32", target_os = "android"))]
         let transport: Option<Arc<dyn Transport>> = {
             let _ = online;
             None

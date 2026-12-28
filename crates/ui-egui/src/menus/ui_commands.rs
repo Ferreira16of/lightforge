@@ -29,7 +29,14 @@ pub const LANGUAGE_COMMANDS: &[UiCommand] = &[
 /// Every UI command: the languages, then everything else. `xtask parity` reads both tables from
 /// this file, so an id listed in `docs/parity-checklist.md` is checked wherever it is declared.
 pub fn ui_commands() -> impl Iterator<Item = &'static UiCommand> {
-    LANGUAGE_COMMANDS.iter().chain(UI_COMMANDS)
+    // Lightforge (Android): comunidade/marca ArtCraft, ajuda/feedback do
+    // upstream e updater nao existem; fora de menu, palette e atalhos. A
+    // tabela UI_COMMANDS continua completa (parity le o arquivo) e o
+    // handler recusa esses ids se algo os invocar direto.
+    LANGUAGE_COMMANDS.iter().chain(UI_COMMANDS.iter().filter(|c| {
+        !(cfg!(target_os = "android")
+            && matches!(c.0, "app.discord" | "app.artcraft" | "app.website" | "app.help" | "app.feedback" | "app.checkForUpdates"))
+    }))
 }
 
 /// The language a language command selects, if the id is one. The engine and the UI both go

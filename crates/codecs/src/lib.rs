@@ -34,7 +34,25 @@ mod other;
 mod png_codec;
 pub mod print;
 pub mod proof;
+#[cfg(feature = "psd")]
 mod psd;
+#[cfg(not(feature = "psd"))]
+mod psd {
+    //! Stub honesto sem a feature `psd` (v1 Android): PSD nao decodifica nem
+    //! exporta; o resto do app segue sem craft-psd no grafo.
+    use crate::encode::{EncodeImage, EncodeMeta};
+    use crate::{DecodeOptions, Decoded, Error, Format, Result};
+
+    pub(crate) fn decode(_bytes: &[u8], _opts: &DecodeOptions) -> Result<Decoded> {
+        Err(Error::Unsupported(Format::Psd, "PSD fora desta versao"))
+    }
+    pub(crate) fn header(_bytes: &[u8]) -> Result<(u32, u32, u16)> {
+        Err(Error::Unsupported(Format::Psd, "PSD fora desta versao"))
+    }
+    pub(crate) fn encode(_img: &EncodeImage, _meta: &EncodeMeta) -> Result<Vec<u8>> {
+        Err(Error::Encode("PSD fora desta versao".to_string()))
+    }
+}
 mod sniff;
 pub mod space;
 mod tiff_codec;

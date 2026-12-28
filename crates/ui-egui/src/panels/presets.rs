@@ -217,6 +217,38 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         // amount slider (applies to the last applied preset)
         let amt_id = egui::Id::unique("preset-amount");
         let last: Option<AppliedPreset> = ui.data(|d| d.get_temp(amt_id));
+        // What a problem preset does, in plain words, BEFORE it is applied: resting on a row
+        // (hover, or a finger held on it) previews the look in the loupe and puts its
+        // explanation here; a long press pins the explanation and releasing does not apply,
+        // so there is time to read. With nothing previewed, the last applied preset's
+        // explanation stays beside its Amount. The hint teaches the gesture until then.
+        let preview_id = egui::Id::unique("preset-explanation-preview");
+        let pt_br = crate::i18n::language() == crate::i18n::Locale::PtBr;
+        let preview: Option<(String, String)> = ui.data(|d| d.get_temp(preview_id));
+        let explained = preview
+            .as_ref()
+            .and_then(|(id, name)| lightcraft_engine::presets::preset_explanation(id, pt_br).map(|why| (name.clone(), why)))
+            .or_else(|| {
+                last.as_ref()
+                    .filter(|last| last.is_current(&app.session))
+                    .and_then(|last| lightcraft_engine::presets::preset_explanation(&last.id, pt_br).map(|why| (String::new(), why)))
+            });
+        egui::Frame::NONE.inner_margin(egui::Margin::symmetric(24, 6)).show(ui, |ui| match explained {
+            Some((name, why)) => {
+                if !name.is_empty() {
+                    ui.label(egui::RichText::new(name).font(Tokens::role(ui, TypeRole::BodyStrong)).color(t.text));
+                }
+                ui.label(egui::RichText::new(why).font(Tokens::role(ui, TypeRole::Body)).color(t.text_dim));
+            }
+            None => {
+                ui.label(
+                    egui::RichText::new(crate::i18n::tr("Hold a preset to read what it does before applying"))
+                        .font(Tokens::role(ui, TypeRole::Body))
+                        .color(t.text_dim),
+                );
+            }
+        });
+        divider(ui);
         if let Some(last) = last.clone().filter(|last| last.is_current(&app.session)) {
             let spec = ControlSpec {
                 id: "presetAmount",
@@ -237,7 +269,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
                 // Only replace the most recent preset; never undo intervening edits.
                 if app.run("preset.apply", json!({"id": &last.id, "amount": v})).is_ok() {
                     AppliedByPhoto::remember(ui.ctx(), &app.session, &last.id);
-                    ui.data_mut(|d| d.insert_temp(amt_id, AppliedPreset::new(&app.session, last.id, v)));
+                    ui.data_mut(|d| d.insert_temp(amt_id, AppliedPreset::new(&app.session, last.id.clone(), v)));
                 } else {
                     let _ = app.run("edit.redo", json!({}));
                     ui.data_mut(|d| d.remove::<AppliedPreset>(amt_id));
@@ -340,11 +372,38 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
                             ui.data_mut(|d| d.insert_temp(egui::Id::unique("last-preset-hover"), (id, pr.clone(), label)));
                         }
                     }
+                    // Explanation before applying: hover or a finger resting on the row puts
+                    // what this preset does in the box at the top of the panel (with the loupe
+                    // preview above); holding it for a long press pins the explanation there
+                    // and the release that ends the hold does not apply the preset.
+                    let clicked = craft::ui::contract::clicked(&resp);
+                    let mut held_to_read = false;
+                    if !measuring && lightcraft_engine::presets::preset_explanation(&pid, pt_br).is_some() {
+                        if resp.hovered() || resp.is_pointer_button_down_on() {
+                            ui.data_mut(|d| d.insert_temp(preview_id, (pid.clone(), name.clone())));
+                        }
+                        let press_id = egui::Id::unique("preset-explanation-press");
+                        let press: Option<(String, f64, bool)> = ui.data(|d| d.get_temp(press_id));
+                        if resp.is_pointer_button_down_on() {
+                            let now = ui.input(|i| i.time);
+                            let next = match press {
+                                Some((id, start, _)) if id == pid => (pid.clone(), start, now - start >= 0.45),
+                                _ => (pid.clone(), now, false),
+                            };
+                            ui.data_mut(|d| d.insert_temp(press_id, next));
+                        } else if clicked {
+                            held_to_read = press.is_some_and(|(id, _, long)| id == pid && long);
+                            if held_to_read {
+                                ui.data_mut(|d| d.remove::<(String, f64, bool)>(press_id));
+                            }
+                        }
+                    }
                     // the release that ends carrying a keyword or photos is their drop, not a pick of the preset under it
                     let carrying = app.ui.dragging_keyword.is_some() || app.ui.dragging_photos.is_some() || crate::widgets::carrying(ui.ctx());
                     if !measuring
                         && !carrying
-                        && craft::ui::contract::clicked(&resp)
+                        && !held_to_read
+                        && clicked
                         && app.run("preset.apply", json!({"id": pid, "amount": 100})).is_ok()
                     {
                         AppliedByPhoto::remember(ui.ctx(), &app.session, &pid);

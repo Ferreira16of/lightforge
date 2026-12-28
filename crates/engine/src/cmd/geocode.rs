@@ -54,7 +54,7 @@ pub struct PlaceNames {
     last_fill: Option<Value>,
     /// (folder, server) a download goes to instead of `<settings>/geonames` and GeoNames. Only
     /// tests set it: no command can, so a client never chooses where the files land (#2575).
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
     download_to: Option<(PathBuf, String)>,
 }
 
@@ -453,7 +453,7 @@ fn search(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({"places": names.search(query, limit), "attribution": GEONAMES_ATTRIBUTION}))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 mod download {
     use std::path::Path;
     use std::sync::Arc;
@@ -617,7 +617,7 @@ pub fn specs() -> Vec<CommandSpec> {
         ),
         cmd!(read "metadata.placeNamesStatus", "Place Names Status", [], None, "{dataset?: folder} → {downloaded, bytes, path, attribution, source}", always, status),
     ];
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
     v.push(cmd!(
         "metadata.downloadPlaceNames",
         "Download Place Names (GeoNames)",
@@ -1069,7 +1069,7 @@ mod tests {
 
     /// A local HTTP server; the first path segment picks the behaviour: `good` (the synthetic dump), `garbage` (a zip
     /// that isn't one), `short` (the body ends before its Content-Length), anything else 404.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
     fn serve() -> String {
         use std::io::{BufRead, BufReader, Write};
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1103,7 +1103,7 @@ mod tests {
         format!("http://127.0.0.1:{port}")
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
     fn download(s: &mut Session, base: &str, dir: &Path) -> DownloadOutcome {
         s.place_names.download_to = Some((dir.to_path_buf(), base.to_string()));
         s.execute("metadata.downloadPlaceNames", &json!({})).unwrap();
@@ -1123,7 +1123,7 @@ mod tests {
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
     #[test]
     fn download_end_to_end_and_its_failures() {
         let mut s = Session::with_demo();
@@ -1158,7 +1158,7 @@ mod tests {
     /// Issue #2575: a control or MCP client named the folder (`dataset`) and the server (`base`),
     /// so it could have a server's bytes written as `cities15000.txt`, `admin1CodesASCII.txt` and
     /// `countryInfo.txt` into any folder. Both are refused now, before anything starts.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
     #[test]
     fn a_client_cannot_choose_where_the_place_names_download_to() {
         let mut s = Session::with_demo();
@@ -1174,7 +1174,7 @@ mod tests {
 
     /// The downloaded files replace what is there by renaming a complete temp file over it, so a
     /// link planted under one of their names is replaced, not followed to the file it points at.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
     #[test]
     fn a_download_replaces_a_planted_link_instead_of_writing_through_it() {
         let mut s = Session::with_demo();

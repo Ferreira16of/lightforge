@@ -319,7 +319,10 @@ fn right_side(app: &mut LightcraftApp, ui: &mut egui::Ui, full: Rect, compact_zo
             let _ = app.run("view.filmstrip", json!({}));
         }
     } else if matches!(app.ui.view, ViewMode::Detail | ViewMode::Compare) {
-        if icon_button(&mut child, "beforeAfter", Icon::BeforeAfter, vec2(30.0, 30.0), app.ui.before_after.is_layout(), true, "Before/After (Y)")
+        // Antes/depois sempre visível no detalhe, mesmo apertado: é o
+        // primeiro do grupo da direita e ganha alvo de toque no celular.
+        let ba_side = if crate::mobile_shell::top_bar_height(child.ctx()).is_some() { 44.0 } else { 30.0 };
+        if icon_button(&mut child, "beforeAfter", Icon::BeforeAfter, vec2(ba_side, ba_side), app.ui.before_after.is_layout(), true, "Before/After (Y)")
             .clicked()
         {
             let _ = app.run("view.beforeAfter", json!({}));

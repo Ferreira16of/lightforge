@@ -1123,3 +1123,76 @@ fn alpha_cache_is_tied_to_the_mattes() {
     assert_eq!(c.take(Some(&a)).len(), 1);
     assert!(c.is_empty());
 }
+
+/// Máscara leve (sem modelo): céu azul no topo separado por faixa escura de um
+/// "lago" da mesma cor no meio — o lago não conecta ao topo e sai atenuado,
+/// onde a heurística antiga por pixel o selecionava quase igual ao céu.
+#[test]
+fn ceu_leve_nao_seleciona_lago_da_mesma_cor() {
+    let (w, h) = (200, 200);
+    let azul = [0.10, 0.25, 0.80];
+    let img = Rgb32f::from_fn(w, h, |_, y| match y {
+        0..=59 => azul,          // céu
+        60..=99 => [0.02; 3],    // telhado/árvore escura
+        100..=139 => azul,       // lago, mesma cor
+        _ => [0.05, 0.10, 0.03], // chão
+    });
+    let l = img.map(crate::local::log_lum);
+    let a = shape_alpha(&MaskShape::Sky, &frame(w, h), w, h, &img, &l, 0.0, None);
+    assert!(a.get(100, 20) > 0.7, "céu {}", a.get(100, 20));
+    assert!(a.get(100, 120) < 0.15, "lago {}", a.get(100, 120));
+    assert!(a.get(100, 80) < 0.15, "telhado {}", a.get(100, 80));
+}
+
+/// Céu nublado pálido conectado ao topo continua selecionado; parede branca
+/// separada por faixa escura, não.
+#[test]
+fn ceu_leve_nublado_e_parede_separada() {
+    let (w, h) = (200, 200);
+    let palido = [0.75, 0.78, 0.82];
+    let img = Rgb32f::from_fn(w, h, |_, y| match y {
+        0..=69 => palido,
+        70..=99 => [0.03; 3],
+        100..=149 => palido, // parede branca
+        _ => [0.04, 0.08, 0.02],
+    });
+    let l = img.map(crate::local::log_lum);
+    let a = shape_alpha(&MaskShape::Sky, &frame(w, h), w, h, &img, &l, 0.0, None);
+    assert!(a.get(100, 25) > 0.5, "nublado {}", a.get(100, 25));
+    assert!(a.get(100, 125) < a.get(100, 25) * 0.35, "parede {}", a.get(100, 125));
+}
+
+/// Assunto fora do centro (canto inferior esquerdo) sobre fundo uniforme:
+/// a heurística antiga de elipse central quase não o via; a leve seleciona o
+/// assunto e deixa o fundo (inclusive o centro vazio) de fora.
+#[test]
+fn assunto_leve_fora_do_centro() {
+    let (w, h) = (240, 180);
+    let img = Rgb32f::from_fn(w, h, |x, y| {
+        if (20..80).contains(&x) && (110..165).contains(&y) {
+            [0.70, 0.15, 0.10] // assunto quente
+        } else {
+            [0.08, 0.18, 0.30] // fundo frio uniforme
+        }
+    });
+    let l = img.map(crate::local::log_lum);
+    let a = shape_alpha(&MaskShape::Subject, &frame(w, h), w, h, &img, &l, 0.0, None);
+    assert!(a.get(50, 137) > 0.6, "assunto {}", a.get(50, 137));
+    assert!(a.get(120, 90) < 0.2, "centro vazio {}", a.get(120, 90));
+    assert!(a.get(220, 20) < 0.2, "fundo {}", a.get(220, 20));
+    let fundo = shape_alpha(&MaskShape::Background, &frame(w, h), w, h, &img, &l, 0.0, None);
+    assert!(fundo.get(220, 20) > 0.8 && fundo.get(50, 137) < 0.4);
+}
+
+/// Foto chapada: assunto leve seleciona (quase) nada, sem NaN — não inventa
+/// meia seleção no centro como a elipse antiga.
+#[test]
+fn assunto_leve_foto_chapada_seleciona_nada() {
+    let (w, h) = (160, 120);
+    let img = Rgb32f::filled(w, h, [0.30, 0.32, 0.35]);
+    let l = img.map(crate::local::log_lum);
+    let a = shape_alpha(&MaskShape::Subject, &frame(w, h), w, h, &img, &l, 0.0, None);
+    assert!(a.data.iter().all(|v| v.is_finite() && *v < 0.05));
+    let ceu = shape_alpha(&MaskShape::Sky, &frame(w, h), w, h, &img, &l, 0.0, None);
+    assert!(ceu.data.iter().all(|v| v.is_finite() && (0.0..=1.0).contains(v)));
+}

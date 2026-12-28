@@ -102,19 +102,19 @@ fn write_servers(path: &std::path::Path, servers: &[ImmichServer]) -> Result<()>
 /// An exclusive operating-system lock on `<store filename>.lock`, held across the fresh read and
 /// the atomic replace. The lock file stays in place (unlinking it would let another process lock a
 /// different inode); the OS releases the lock when the file closes or the process ends.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 struct StoreLock {
     file: std::fs::File,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 impl Drop for StoreLock {
     fn drop(&mut self) {
         let _ = self.file.unlock();
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 impl StoreLock {
     fn take(store: &std::path::Path) -> Result<Self> {
         if let Some(parent) = store.parent() {
@@ -139,13 +139,13 @@ impl StoreLock {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 fn with_store_lock<T>(store: &std::path::Path, f: impl FnOnce() -> Result<T>) -> Result<T> {
     let _lock = StoreLock::take(store)?;
     f()
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", target_os = "android"))]
 fn with_store_lock<T>(_store: &std::path::Path, f: impl FnOnce() -> Result<T>) -> Result<T> {
     // Browser storage has no native file locks; the web host serializes its own writes.
     f()
@@ -211,7 +211,7 @@ fn write_private(path: &std::path::Path, data: &[u8]) -> Result<()> {
 /// session thread commits the catalog through the same `library.import` the synchronous path
 /// uses — one undo step for the whole import, into the library the run started in. The UI reads
 /// the public fields every frame; the CLI and MCP never see this, they wait on the command.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 pub struct ImmichImportJob {
     /// Stable identity for this run: the activity row's id, kept after [`ImmichImportJob::finish`]
     /// drops that row so a caller can still tell which run a finished job is.
@@ -262,7 +262,7 @@ pub struct ImmichImportJob {
 
 /// The commit half of a background run (see [`ImmichImportJob::commit`]): what the session waits
 /// on, and what it needs to commit the batch the worker readied.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 struct CommitPhase {
     rx: std::sync::mpsc::Receiver<CommitMsg>,
     /// The options (and starting time — [`crate::import::commit_prepared`] wants the original)
@@ -277,7 +277,7 @@ struct CommitPhase {
 /// What the commit worker reports back: the readied files (with the probes a later import could
 /// reuse), or the failure when it died (a panic in the file-system half is an error, never a
 /// crash).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 pub enum CommitMsg {
     Prepared { batch: Box<crate::import::Prepared>, cache: std::collections::HashMap<String, crate::media::ProbeInfo> },
     Failed(String),
@@ -286,7 +286,7 @@ pub enum CommitMsg {
 /// A commit worker whose import was abandoned. The session keeps the receiver and cleans the
 /// batch on its own thread, where the live catalog can say whether another import already
 /// cataloged one of the copies.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 pub(crate) struct RetiredImmich {
     pub(crate) rx: std::sync::mpsc::Receiver<CommitMsg>,
     pub(crate) staging: std::path::PathBuf,
@@ -295,7 +295,7 @@ pub(crate) struct RetiredImmich {
     pub(crate) library: u64,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 enum ImportMsg {
     /// The metadata preflight is done: the whole run's byte total (0 = indeterminate).
     Plan { total: u64 },
@@ -314,7 +314,7 @@ enum ImportMsg {
     WorkerFailed { error: String, failed: Vec<Value> },
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 impl ImmichImportJob {
     /// The Cancel button: in-flight transfers stop at the next chunk, no new file is started,
     /// and the finished downloads still join the library.
@@ -550,7 +550,7 @@ impl ImmichImportJob {
 
 /// What the preflight learned about one requested asset: the name its download lands under,
 /// whether it is an image, and the size the whole-run byte total can use.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 struct PlannedAsset {
     id: String,
     name: String,
@@ -559,7 +559,7 @@ struct PlannedAsset {
     image: bool,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 impl PlannedAsset {
     fn rejection(&self) -> Value {
         let kind = self.kind.as_deref().unwrap_or("this asset");
@@ -571,7 +571,7 @@ impl PlannedAsset {
 /// its EXIF size. A lookup that fails keeps the old fallback name and is treated as an image of
 /// unknown size (the download may still work); an explicit non-image is rejected before any
 /// bytes are fetched.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 fn preflight(c: &lightcraft_immich::Client, id: &str) -> PlannedAsset {
     match c.asset(id) {
         Ok(a) => {
@@ -585,7 +585,7 @@ fn preflight(c: &lightcraft_immich::Client, id: &str) -> PlannedAsset {
 
 /// The whole-run total: every image's announced size, or 0 (indeterminate) when any is unknown
 /// or the sum cannot be represented. Non-images are left out by the caller.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 fn planned_total(plans: &[PlannedAsset]) -> u64 {
     let mut total = 0u64;
     for plan in plans {
@@ -600,7 +600,7 @@ fn planned_total(plans: &[PlannedAsset]) -> u64 {
 /// Download `id`'s original into `staging` under the given name, reporting progress. Returns the
 /// staged file and the bytes written, or the failure (as `immich.import` reports it). A partial
 /// file left by a failure is removed — nothing half-downloaded ever stays staged.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 fn download_one(
     c: &lightcraft_immich::Client,
     staging: &std::path::Path,
@@ -625,7 +625,7 @@ fn download_one(
     }
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", target_os = "android"))]
 fn valid_url(url: &str) -> bool {
     url.len() <= 2000
         && (url.starts_with("http://") || url.starts_with("https://"))
@@ -640,11 +640,11 @@ fn valid_server_url(url: &str) -> bool {
     if url.len() > 2000 {
         return false;
     }
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
     {
         lightcraft_immich::validate_base_url(url).is_ok()
     }
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(target_arch = "wasm32", target_os = "android"))]
     {
         valid_url(url) && !url.contains('?')
     }
@@ -780,12 +780,12 @@ fn servers(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(current(s))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 fn net(cid: &'static str) -> impl Fn(lightcraft_immich::Error) -> EngineError {
     move |e| EngineError::Other(format!("{cid}: {e}"))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 fn server_of<'a>(s: &'a Session, p: &Value, cid: &'static str) -> Result<&'a ImmichServer> {
     let sel = str_param(p, "server").unwrap_or("").trim().to_string();
     if s.immich_servers.is_empty() {
@@ -800,7 +800,7 @@ fn server_of<'a>(s: &'a Session, p: &Value, cid: &'static str) -> Result<&'a Imm
 
 /// Which moment of a day a date-only value means: the server wants a full date and time, and a range
 /// that names a day covers all of it.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 #[derive(Clone, Copy)]
 enum DayEdge {
     Start,
@@ -812,7 +812,7 @@ enum DayEdge {
 /// (`createdBefore`), a date and time without a zone is taken as UTC, and a date and time with a
 /// zone is kept. Anything else (a number, a word, a date that does not exist) is refused; an
 /// empty string is no filter.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 fn date_param(p: &Value, key: &str, cid: &'static str, edge: DayEdge) -> Result<Option<String>> {
     use chrono::{DateTime, NaiveDate, NaiveDateTime};
     let refuse = || bad(cid, format!("`{key}` must be an ISO 8601 date like 2026-01-01 or 2026-01-01T00:00:00Z"));
@@ -851,7 +851,7 @@ fn date_param(p: &Value, key: &str, cid: &'static str, edge: DayEdge) -> Result<
 /// A passing test marks the server verified (File ▸ Import from Immich needs one that is) — and
 /// a test only counts once an *authenticated* call succeeded: ping and version are public
 /// endpoints on Immich, so a key the server rejects must not mark a server ready.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 fn test(s: &mut Session, p: &Value) -> Result<Value> {
     const CID: &str = "immich.test";
     let (url, key) = {
@@ -865,7 +865,7 @@ fn test(s: &mut Session, p: &Value) -> Result<Value> {
 
 /// The network half of [`test`]: no session needed, so a caller that must not wait for the server
 /// can run it on a worker thread.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 fn test_network(url: &str, key: &str) -> Result<Value> {
     const CID: &str = "immich.test";
     let c = lightcraft_immich::Client::new(url, key, Default::default()).map_err(net(CID))?;
@@ -878,7 +878,7 @@ fn test_network(url: &str, key: &str) -> Result<Value> {
 /// The session half of [`test`]. The network test ran without the store lock. Mark the fresh file
 /// only if the entry it tested is still the entry on disk: another window may have replaced the
 /// URL or key meanwhile, and a result for the old configuration must not verify the new one.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 fn mark_tested(s: &mut Session, url: &str, key: &str) -> Result<()> {
     update_servers(s, |next| mark_test_passed(next, url, key, "immich.test"))
 }
@@ -925,14 +925,14 @@ fn verify(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(current(s))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 fn albums(s: &mut Session, p: &Value) -> Result<Value> {
     let srv = server_of(s, p, "immich.albums")?;
     albums_network(&srv.url, &srv.api_key)
 }
 
 /// The network half of [`albums`] (see [`test_network`]).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 fn albums_network(url: &str, key: &str) -> Result<Value> {
     const CID: &str = "immich.albums";
     let c = lightcraft_immich::Client::new(url, key, Default::default()).map_err(net(CID))?;
@@ -944,14 +944,14 @@ fn albums_network(url: &str, key: &str) -> Result<Value> {
 
 /// One page of a search. Answers are the crate's tolerant DTOs, so a 3.x server that adds or
 /// drops fields changes what is `None`, never the shape of this answer.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 fn browse(s: &mut Session, p: &Value) -> Result<Value> {
     let srv = server_of(s, p, "immich.browse")?;
     browse_network(&srv.url, &srv.api_key, p)
 }
 
 /// The network half of [`browse`] (see [`test_network`]).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 fn browse_network(url: &str, key: &str, p: &Value) -> Result<Value> {
     use lightcraft_immich::SearchQuery;
     const CID: &str = "immich.browse";
@@ -1009,7 +1009,7 @@ fn browse_network(url: &str, key: &str, p: &Value) -> Result<Value> {
 /// is chosen and its address and key copied under the session ([`RemoteCall::plan`]), the network
 /// work runs anywhere ([`RemoteCall::run`]), and the answer is taken back in under the session
 /// ([`RemoteCall::finish`]).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 pub struct RemoteCall {
     command: &'static str,
     url: String,
@@ -1017,7 +1017,7 @@ pub struct RemoteCall {
     params: Value,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 impl RemoteCall {
     /// `None` when `id` is not one of these commands; otherwise the call, or why it can't be made
     /// (no such server).
@@ -1047,11 +1047,11 @@ impl RemoteCall {
 
 /// The most bytes a staged name may use: ext4 allows 255 per path component, and `staged_path`
 /// may append a `-999` collision suffix.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 const STAGED_NAME_BUDGET: usize = 255 - "-999".len();
 
 /// Cut `s` to at most `max` bytes without splitting a UTF-8 code point.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 fn utf8_prefix(s: &str, max: usize) -> &str {
     let mut end = s.len().min(max);
     while !s.is_char_boundary(end) {
@@ -1061,7 +1061,7 @@ fn utf8_prefix(s: &str, max: usize) -> &str {
 }
 
 /// `text` with the characters a file name can't hold (separators, control and reserved characters) replaced.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 fn replace_reserved(text: &str) -> String {
     text.chars().map(|c| if c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') { '_' } else { c }).collect()
 }
@@ -1071,7 +1071,7 @@ fn replace_reserved(text: &str) -> String {
 /// boundary, with room left for `staged_path`'s `-{n}` suffix. A long basename keeps its final
 /// extension when the stem can still hold at least one character; an extension too large to fit
 /// gets no special treatment.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 fn safe_file_name(given: &str, id: &str) -> String {
     let base = given.rsplit(['/', '\\']).next().unwrap_or(given);
     let mut out = replace_reserved(base);
@@ -1114,7 +1114,7 @@ fn safe_file_name(given: &str, id: &str) -> String {
 
 /// Whether `path` is `dir` or lies below it, compared as the import pipeline compares paths
 /// (links followed, `..` folded, Windows case ignored).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 fn path_within(path: &std::path::Path, dir: &std::path::Path) -> bool {
     crate::import_move::compare_key(path).starts_with(crate::import_move::compare_key(dir))
 }
@@ -1122,7 +1122,7 @@ fn path_within(path: &std::path::Path, dir: &std::path::Path) -> bool {
 /// `immich.import` only copies. The same destination prerequisite [`crate::import::ImportJob::new`]
 /// enforces, checked before a download starts so a run that cannot import never spends bandwidth
 /// or staging space. An explicit destination is enough without a library.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 fn ensure_copy_destination(s: &Session, destination: Option<&str>) -> Result<()> {
     match s.library.as_ref() {
         Some(lib) if lib.on_disk => Ok(()),
@@ -1135,7 +1135,7 @@ fn ensure_copy_destination(s: &Session, destination: Option<&str>) -> Result<()>
 }
 
 /// The prefix of every staging folder's name; the process id follows it.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 const STAGING_PREFIX: &str = "lightcraft-immich-";
 
 /// Whether the process `pid` still runs. When that cannot be told, it does.
@@ -1150,7 +1150,7 @@ fn process_is_alive(pid: u32) -> bool {
 /// Whether the staging folder `dir`, named for the process `pid`, was left behind by a run that
 /// ended without removing it. Where a process cannot be looked up, a folder untouched for a day is
 /// one.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 fn staging_is_abandoned(pid: u32, dir: &std::path::Path) -> bool {
     #[cfg(unix)]
     {
@@ -1169,7 +1169,7 @@ fn staging_is_abandoned(pid: u32, dir: &std::path::Path) -> bool {
 /// `abandoned(pid, folder)` says its run is over (a crash, or a quit that did not get to clean up).
 /// Only folders of the exact shape [`staging_dir_for`] makes, and never a link. Returns the ones
 /// removed.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 fn remove_abandoned_staging(root: &std::path::Path, abandoned: impl Fn(u32, &std::path::Path) -> bool) -> Vec<std::path::PathBuf> {
     let Ok(entries) = std::fs::read_dir(root) else { return Vec::new() };
     let mut removed = Vec::new();
@@ -1203,7 +1203,7 @@ fn remove_abandoned_staging(root: &std::path::Path, abandoned: impl Fn(u32, &std
 /// reads it. It is removed again when the import ends.
 /// Not inside the library or the copy destination — the pipeline never copies a file that
 /// already sits inside either (import.rs treats it as added-in-place), and `copy` is the point.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 fn staging_dir_for(library: Option<&std::path::Path>, destination: Option<&std::path::Path>) -> Result<std::path::PathBuf> {
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -1247,7 +1247,7 @@ fn staging_dir_for(library: Option<&std::path::Path>, destination: Option<&std::
     Ok(dir)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 fn staged_path(staging: &std::path::Path, name: &str) -> std::path::PathBuf {
     let stem = name.rsplit_once('.').map(|(s, e)| (s.to_string(), format!(".{e}"))).unwrap_or_else(|| (name.to_string(), String::new()));
     for n in 0..1000u32 {
@@ -1267,7 +1267,7 @@ fn staged_path(staging: &std::path::Path, name: &str) -> std::path::PathBuf {
 /// `background: true` (the dialog's path) starts the engine's own worker and returns at once;
 /// the run then lives in `Session::immich_import`, polled with `poll_immich_import`. Without it
 /// (CLI, MCP) the command does the work and waits, like before.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 fn import(s: &mut Session, p: &Value) -> Result<Value> {
     const CID: &str = "immich.import";
     let ids: Vec<String> = match p.get("ids").and_then(Value::as_array) {
@@ -1464,7 +1464,7 @@ fn import(s: &mut Session, p: &Value) -> Result<Value> {
 /// The background worker: look up each id, download its original into `staging`, and report.
 /// The client's cancel flag stops it between files and mid-transfer; whatever is staged when it
 /// exits still joins the library.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 fn run_download_worker(
     tx: std::sync::mpsc::Sender<ImportMsg>,
     client: std::sync::Arc<lightcraft_immich::Client>,
@@ -1540,7 +1540,7 @@ fn fail_next_commit_worker_spawn() {
 }
 
 /// Start the commit worker; a test can make the spawn fail deterministically.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 fn spawn_commit_worker(
     tx: std::sync::mpsc::Sender<CommitMsg>,
     job: crate::import::ImportJob,
@@ -1561,7 +1561,7 @@ fn spawn_commit_worker(
 /// every file that already arrived on its way into the library ("the finished downloads still
 /// join"). If the session dropped the run meanwhile, what a Move placed is taken back (copies
 /// stay, like the ones of a failed commit).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 fn run_commit_worker(
     tx: std::sync::mpsc::Sender<CommitMsg>,
     mut job: crate::import::ImportJob,
@@ -1594,7 +1594,7 @@ fn run_commit_worker(
 
 /// "50 of 100 KB" / "12.3 of 45.6 MB" — the current file's byte progress, for the activity row's
 /// detail line; with no announced total, just the bytes that arrived.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 fn bytes_of(done: u64, total: u64) -> String {
     let one = |n: u64| -> String { if n >= 1024 * 1024 { format!("{:.1} MB", n as f64 / (1024.0 * 1024.0)) } else { format!("{} KB", n / 1024) } };
     if total == 0 { one(done) } else { format!("{} of {}", one(done), one(total)) }
@@ -1621,7 +1621,7 @@ pub fn specs() -> Vec<CommandSpec> {
             verify
         ),
     ];
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
     {
         v.push(cmd!(
             query "immich.test",

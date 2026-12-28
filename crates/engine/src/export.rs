@@ -20,6 +20,7 @@ mod options;
 mod params;
 mod place;
 mod prepare;
+pub mod social;
 mod watermark;
 
 #[cfg(test)]
@@ -33,6 +34,7 @@ pub use options::{
     Conflict, DestinationMode, ExportFormat, ExportPreset, HdrCurve, MAX_ENLARGED_PIXELS, MetadataPolicy, Resize, ResizeMode, RightsOverride,
     SharpenAmount, SharpenFor, TIGHT_LIMIT_BITS_PER_PIXEL, builtin_presets, size_limit_is_tight,
 };
+pub use social::{SafeArea, SocialPreset, social_presets};
 pub use params::{
     OPTION_PARAMS, RIGHTS_PARAMS, TARGET_PARAMS, WATERMARK_IMAGE_WIDTH_RANGE, WATERMARK_INSET_RANGE, WATERMARK_PARAMS, WATERMARK_SIZE_RANGE,
     apple_photos_unsupported,

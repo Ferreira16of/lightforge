@@ -16,7 +16,7 @@
 extern crate lightcraft_denoise_core as lightcraft_denoise;
 
 pub mod activity;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 pub mod agent_settings;
 pub mod aidefringe;
 #[cfg(not(target_arch = "wasm32"))]
@@ -78,6 +78,8 @@ mod model_download;
 pub mod open_path;
 pub mod originals;
 mod pdf;
+pub mod pc_sync;
+pub mod photobook;
 #[cfg(not(target_arch = "wasm32"))]
 mod person_suggestions;
 pub mod prep;
@@ -1018,11 +1020,11 @@ pub struct Session {
     pub immich_store: Option<std::path::PathBuf>,
     /// A background `immich.import` run (the dialog's path): the engine's worker downloads, this
     /// session commits. Poll with [`Session::poll_immich_import`].
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
     pub immich_import: Option<cmd::immich::ImmichImportJob>,
     /// Commit workers of abandoned Immich imports. The session drains them on its own thread,
     /// where cleanup can check the live catalog before removing a prepared copy.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
     pub(crate) retired_immich: Vec<cmd::immich::RetiredImmich>,
     #[cfg(not(target_arch = "wasm32"))]
     smart_whites: cmd::previews::SmartWhites,
@@ -1250,9 +1252,9 @@ impl Session {
             preview_build: None,
             immich_servers: Vec::new(),
             immich_store: None,
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
             immich_import: None,
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
             retired_immich: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
             smart_whites: Default::default(),

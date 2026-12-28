@@ -51,7 +51,9 @@ pub(super) const THUMB_SOURCE_BYTES: usize = 384 << 20;
 /// The least memory kept for rendered previews (when the budget allows it).
 pub(super) const RENDERED_MEM_BYTES: usize = 128 << 20;
 
-/// The smallest disk budget for the thumbnail and preview cache.
+/// The smallest disk budget for the thumbnail and preview cache on the
+/// desktop. On a phone there is no such floor: the budget is capped by free
+/// space and device class (`crate::memory::disk_cache_cap`).
 pub const DISK_CACHE_BYTES: u64 = 2 << 30;
 /// Estimated space for a 2048 px JPEG and its grid thumbnails.
 pub const DISK_CACHE_PER_PHOTO: u64 = 3 << 19;
@@ -88,14 +90,22 @@ pub enum SourceLevel {
 }
 
 impl SourceLevel {
+    /// Long edge a source at this level is decoded at. Preview follows the
+    /// device class on a phone (weak 1600, medium 2048, strong/desktop 2560:
+    /// `crate::memory::preview_max_px`); a 2560 px float preview is ~52 MiB,
+    /// a 1600 px one ~20 MiB, and on a weak phone that difference is the grid.
     pub fn max_edge(self) -> usize {
         match self {
             SourceLevel::Thumb => 512,
-            SourceLevel::Preview => 2560,
+            SourceLevel::Preview => crate::memory::preview_max_px(),
             SourceLevel::Full => usize::MAX,
         }
     }
-    /// Smallest level that can serve an output of `long_edge` pixels.
+    /// Smallest level that can serve an output of `long_edge` pixels. The
+    /// Preview/Full threshold stays 2560 even where the preview decodes
+    /// smaller: a loupe or social export asking 2000 px on a weak phone is
+    /// served by its 1600 px preview (a slight upscale), not by decoding the
+    /// full raw — shrinking the decode must not promote work to Full.
     pub fn for_size(long_edge: usize) -> SourceLevel {
         match long_edge {
             0..=520 => SourceLevel::Thumb,

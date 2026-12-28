@@ -38,8 +38,11 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     let sheet = app.integrated_titlebar && !app.window_is_fullscreen && app.ui.dialog.is_some();
     let slot = sheet.then(|| ui.ctx().layer_painter(ui.layer_id()).add(egui::Shape::Noop));
     let fill = if sheet { egui::Color32::TRANSPARENT } else { t.chrome };
+    // Lightforge: barra mais alta em janela de toque (alvo ≥48dp); no
+    // desktop largo, a altura original do tema.
+    let bar_h = crate::mobile_shell::top_bar_height(ui.ctx()).unwrap_or(t.top_bar_h);
     let panel = egui::Panel::top("top_bar")
-        .exact_size(t.top_bar_h)
+        .exact_size(bar_h)
         .frame(egui::Frame::NONE.fill(fill).inner_margin(egui::Margin { left, right: craft::theme::Space::S12.px() as i8, top: 0, bottom: 0 }))
         .show(ui, |ui| {
             crate::widgets::announce_region(ui, egui::accesskit::Role::Toolbar, crate::i18n::tr("Top bar"));
@@ -57,16 +60,28 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
                 let menus_right = full.left() + 140.0 + crate::menubar::bar_width(ui) + 24.0;
                 sw = sw.min(2.0 * (bar.center().x - menus_right)).max(190.0);
             }
-            let search_left = bar.center().x - sw / 2.0;
-            let sr = Rect::from_center_size(pos2(bar.center().x, full.center().y), vec2(sw, 28.0));
+            // Compacto (celular em retrato): busca flexível entre o menu
+            // recolhido e os ícones essenciais; importar e exportar/
+            // compartilhar ficam sempre visíveis, também na paisagem.
+            let compact = bar.width() < 700.0;
+            let sr = if compact {
+                let left = full.left() + 116.0;
+                let right = (full.right() - 140.0).max(left + 72.0);
+                Rect::from_min_max(pos2(left, full.center().y - 18.0), pos2(right, full.center().y + 18.0))
+            } else {
+                Rect::from_center_size(pos2(bar.center().x, full.center().y), vec2(sw, 28.0))
+            };
+            let search_left = sr.left();
             if app.integrated_titlebar {
                 window_handle(ui, bar);
             }
-            nav_buttons(app, ui, search_left);
+            nav_buttons(app, ui, search_left, compact);
             search_field(app, ui, &t, sr);
             filter_button(app, ui, &t, sr);
-            let x = right_icons(app, ui, &t, full);
-            appearance_button(app, ui, &t, full, x);
+            let x = right_icons(app, ui, &t, full, compact);
+            if !compact {
+                appearance_button(app, ui, &t, full, x);
+            }
         });
     if let Some(slot) = slot {
         ui.ctx().layer_painter(ui.layer_id()).set(slot, egui::Shape::rect_filled(panel.response.rect, 0.0, t.chrome));
@@ -74,25 +89,38 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
 }
 
 /// Sidebar toggle, back/forward and, without a native menu bar, the in-window menus.
-fn nav_buttons(app: &mut LightcraftApp, ui: &mut egui::Ui, search_left: f32) {
+fn nav_buttons(app: &mut LightcraftApp, ui: &mut egui::Ui, search_left: f32, compact: bool) {
     ui.horizontal_centered(|ui| {
         let gap = craft::ui::runtime::env::Env::of(ui).tokens.space.gap;
         ui.spacing_mut().item_spacing.x = gap.inline;
-        if icon_button(ui, "sidebar", Icon::Sidebar, vec2(30.0, 30.0), app.ui.left_panel, true, crate::i18n::tr("Show/hide My Photos panel"))
+        // Alvo de toque em janela de toque; 30dp só no desktop largo.
+        let side = if crate::mobile_shell::top_bar_height(ui.ctx()).is_some() { 44.0 } else { 30.0 };
+        if icon_button(ui, "sidebar", Icon::Sidebar, vec2(side, side), app.ui.left_panel, true, crate::i18n::tr("Show/hide My Photos panel"))
             .clicked()
-            && let Err(error) = app.run("view.leftPanel", json!({}))
         {
-            app.toast_error(ui.ctx(), error);
+            // No retrato, o botão da biblioteca mostra a folha Biblioteca
+            // (não alterna e some com ela); fora dele, o alternar original.
+            if crate::mobile_shell::bottom_nav(ui.ctx()) {
+                crate::docking::set_mobile_panel(ui.ctx(), Some(crate::docking::Panel::Library));
+                if !app.ui.left_panel {
+                    let _ = app.run("view.leftPanel", json!({}));
+                }
+            } else if let Err(error) = app.run("view.leftPanel", json!({})) {
+                app.toast_error(ui.ctx(), error);
+            }
         }
-        ui.add_space(gap.item);
-        if icon_button(ui, "back", Icon::Back, vec2(30.0, 30.0), false, true, crate::i18n::tr("Back")).clicked() {
-            let _ = app.run("view.back", json!({}));
-        }
-        icon_button(ui, "forward", Icon::Forward, vec2(30.0, 30.0), false, false, crate::i18n::tr("Forward"));
-        if !app.native_menu {
-            // no native menu bar (web, Windows, Linux): menus in the top bar
+        if !compact {
             ui.add_space(gap.item);
-            let room = search_left - ui.cursor().left() - 16.0;
+            if icon_button(ui, "back", Icon::Back, vec2(side, side), false, true, crate::i18n::tr("Back")).clicked() {
+                let _ = app.run("view.back", json!({}));
+            }
+            icon_button(ui, "forward", Icon::Forward, vec2(side, side), false, false, crate::i18n::tr("Forward"));
+        }
+        if !app.native_menu {
+            // no native menu bar (web, Windows, Linux): menus in the top bar;
+            // no compacto eles recolhem no título "Menu" (framework)
+            ui.add_space(gap.item);
+            let room = if compact { 64.0 } else { search_left - ui.cursor().left() - 16.0 };
             crate::menubar::show_in_window(app, ui, room);
         }
     });
@@ -138,7 +166,7 @@ fn search_field(app: &mut LightcraftApp, ui: &mut egui::Ui, _t: &Tokens, sr: Rec
 /// The filter icon beside the search field, with the active-filter badge.
 fn filter_button(app: &mut LightcraftApp, ui: &mut egui::Ui, t: &Tokens, sr: Rect) {
     // filter icon right of the search field
-    let fr = Rect::from_center_size(pos2(sr.right() + 22.0, sr.center().y), vec2(28.0, 28.0));
+    let fr = Rect::from_center_size(pos2(sr.right() + 24.0, sr.center().y), vec2(40.0, 40.0));
     let filtering = app.session.filter != Default::default() || app.ui.filter_bar;
     // badge: how many filters are on, even with the filter bar closed
     let active = lightcraft_engine::filter_chips(&app.session.filter, &app.session.catalog).len();
@@ -212,7 +240,7 @@ fn split_key_hint(tip: &str) -> (&str, Option<&str>) {
 }
 
 /// The right-side action icons; returns the x where the next icon would go.
-fn right_icons(app: &mut LightcraftApp, ui: &mut egui::Ui, t: &Tokens, full: Rect) -> f32 {
+fn right_icons(app: &mut LightcraftApp, ui: &mut egui::Ui, t: &Tokens, full: Rect, compact: bool) -> f32 {
     // right icons
     let mut x = full.right() - 18.0;
     // saving is failing: a warning shows until a save succeeds (nothing is shown otherwise)
@@ -236,7 +264,18 @@ fn right_icons(app: &mut LightcraftApp, ui: &mut egui::Ui, t: &Tokens, full: Rec
         if id == "cloud" && !warn {
             continue;
         }
-        let r = Rect::from_center_size(pos2(x, full.center().y), vec2(28.0, 28.0));
+        // Compacto: só o essencial sempre visível — importar, exportar/
+        // compartilhar (e o aviso de salvamento). Ajuda/comunidade/
+        // atividade moram no menu e na barra inferior.
+        if compact && !matches!(id, "share" | "import" | "cloud") {
+            continue;
+        }
+        // Lightforge (Android): sem botao da comunidade ArtCraft.
+        if cfg!(target_os = "android") && id == "discord" {
+            continue;
+        }
+        let side = if crate::mobile_shell::top_bar_height(ui.ctx()).is_some() { 40.0 } else { 28.0 };
+        let r = Rect::from_center_size(pos2(x, full.center().y), vec2(side, side));
         let (rest, hover) = if warn { (t.caution, t.caution) } else { (t.icon, t.text) };
         let (resp, live) = bar_icon(ui, r, ("top", id), &format!("icon:{id}"), icon, 18, rest, hover, tip);
         if live && warn {
@@ -253,7 +292,7 @@ fn right_icons(app: &mut LightcraftApp, ui: &mut egui::Ui, t: &Tokens, full: Rec
         {
             app.toast_error(ui.ctx(), e);
         }
-        x -= 40.0;
+        x -= if crate::mobile_shell::top_bar_height(ui.ctx()).is_some() { 44.0 } else { 40.0 };
     }
     x
 }

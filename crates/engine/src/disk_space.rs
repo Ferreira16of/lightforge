@@ -1,7 +1,10 @@
 //! A once-per-session alert when the drive holding the library's preview cache runs low.
 //!
 //! The automatic preview cache budget grows with the number of photos and the size of their
-//! previews ([`crate::Session::automatic_cache_bytes`]). A large library can fill its drive.
+//! previews ([`crate::Session::automatic_cache_bytes`]); on a phone it is capped by the free
+//! space read here and the device class (`crate::memory::disk_cache_cap`), with no 2 GiB floor,
+//! so the last reading is kept ([`DiskAlertState::space`]) and the budget refits when it lands.
+//! A large library can fill its drive.
 //! The session checks free space when the library opens and at most once every
 //! [`CHECK_EVERY`] while the app runs. When the drive has under
 //! [`LOW_FREE_BYTES`] free, it hands out one [`LowDiskAlert`] ([`crate::Session::take_disk_space_alert`])
@@ -88,6 +91,10 @@ pub(crate) struct DiskAlertState {
     pub(crate) raised: bool,
     /// The alert waiting for the UI.
     pub(crate) pending: Option<LowDiskAlert>,
+    /// The last free-space reading for the open library's drive: what the
+    /// phone's disk-cache cap is computed from. `None` until a read lands
+    /// (the cap is then the conservative unknown-free value).
+    pub(crate) space: Option<DiskSpace>,
     /// When the free space was last read.
     pub(crate) checked_at: Option<web_time::Instant>,
     /// The read running on a worker (natively): a network share can take its time to answer, and
@@ -124,6 +131,19 @@ impl DiskAlertState {
     }
 }
 
+/// Is `space` low enough to warn about? The desktop threshold
+/// ([`LOW_FREE_BYTES`], 20 GiB) would warn on almost every phone, where
+/// 20 GiB free is roomy: on a phone (a disk-cache cap in force) low is
+/// under 1 GiB free, where even the weak class's cache cap shrinks to
+/// ~51 MiB and imports/exports start competing for the last bytes.
+fn low_for_device(space: DiskSpace) -> bool {
+    if crate::memory::disk_cache_cap(None).is_some() {
+        space.available < (1 << 30)
+    } else {
+        space.is_low()
+    }
+}
+
 impl crate::Session {
     /// Read the free space of the drive holding the preview cache, at most every [`CHECK_EVERY`]
     /// (`now`: whatever the last read, as when the library opens), and raise the alert if it is low
@@ -134,7 +154,9 @@ impl crate::Session {
     pub fn check_disk_space(&mut self, now: bool) {
         self.poll_disk_space();
         // (a read still running for an earlier library open starts this library's read when it answers)
-        if self.disk_alert.raised || self.disk_alert.probe.is_some() {
+        // After the alert, the desktop stops reading; a phone keeps the
+        // periodic read, because its cache budget follows the free space.
+        if (self.disk_alert.raised && crate::memory::disk_cache_cap(None).is_none()) || self.disk_alert.probe.is_some() {
             return;
         }
         let Some(dir) = self.library.as_ref().filter(|l| l.on_disk).map(crate::library::Library::thumbs_dir) else { return };
@@ -151,7 +173,7 @@ impl crate::Session {
                 None => read(&dir),
             }?;
             // the cache is counted only when the alert will tell its size
-            let cache_bytes = if space.is_low() { rendered.disk().map_or(0, |d| d.size()) } else { 0 };
+            let cache_bytes = if low_for_device(space) { rendered.disk().map_or(0, |d| d.size()) } else { 0 };
             Some((space, cache_bytes))
         };
         #[cfg(not(target_arch = "wasm32"))]
@@ -219,7 +241,10 @@ impl crate::Session {
         } else {
             match answer {
                 Ok(Some((space, cache_bytes))) => {
+                    self.disk_alert.space = Some(space);
                     self.raise_disk_alert(space, cache_bytes);
+                    // the phone's cache budget follows the free space just read
+                    self.fit_disk_cache();
                 }
                 Ok(None) => {}
                 Err(NotStarted) => self.retry_disk_space_soon(),
@@ -239,16 +264,20 @@ impl crate::Session {
     /// Counts the preview cache here, on the caller's thread: the session's own reads count it on
     /// their worker.
     pub fn note_disk_space(&mut self, space: DiskSpace) -> bool {
-        if self.disk_alert.raised || !space.is_low() {
+        self.disk_alert.space = Some(space);
+        if self.disk_alert.raised || !low_for_device(space) {
+            self.fit_disk_cache();
             return false;
         }
         let cache_bytes = self.media.rendered.disk().map_or(0, |d| d.size());
-        self.raise_disk_alert(space, cache_bytes)
+        let raised = self.raise_disk_alert(space, cache_bytes);
+        self.fit_disk_cache();
+        raised
     }
 
     /// [`Session::note_disk_space`] with the cache's size already counted.
     fn raise_disk_alert(&mut self, space: DiskSpace, cache_bytes: u64) -> bool {
-        if self.disk_alert.raised || !space.is_low() {
+        if self.disk_alert.raised || !low_for_device(space) {
             return false;
         }
         log::warn!("disk space: {} of {} bytes free; the preview cache takes {cache_bytes} bytes", space.available, space.total);
@@ -284,7 +313,7 @@ impl crate::Session {
     /// when it won't: the alert was raised, a read runs, or nothing has been read yet).
     pub fn disk_space_next_check_in(&self) -> Option<std::time::Duration> {
         let a = &self.disk_alert;
-        if a.raised || a.probe.is_some() {
+        if (a.raised && crate::memory::disk_cache_cap(None).is_none()) || a.probe.is_some() {
             return None;
         }
         Some(CHECK_EVERY.saturating_sub(a.checked_at?.elapsed()))

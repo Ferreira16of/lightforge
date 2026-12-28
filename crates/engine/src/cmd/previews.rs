@@ -985,13 +985,25 @@ const REMADE_AT_MOST: usize = 3;
 /// The minimum size the loupe needs. A preview already on disk at this size still serves,
 /// even if a new build would round up to a larger [`preview_step`].
 pub fn standard_edge(s: &Session) -> usize {
+    if crate::memory::is_mobile() {
+        // a phone builds previews at its class's preview edge, not the
+        // desktop standard: a weak phone's 1600 px source upscaled to a
+        // 2048 px file only spends disk and decode time
+        let cap = crate::memory::preview_max_px();
+        return STANDARD_EDGE.min(cap).max(s.loupe_edge.min(cap));
+    }
     STANDARD_EDGE.max(s.loupe_edge.min(8192))
 }
 
 /// Build in 512 px steps so a little more canvas can use the same files after a restart.
 /// Only automatic sizes round up. The original size and an explicit edge still cap the render.
+/// On a phone the floor is the class's preview edge when that is smaller.
 pub(crate) fn preview_step(edge: usize) -> usize {
-    edge.clamp(STANDARD_EDGE, 8192).next_multiple_of(512)
+    let floor = if crate::memory::is_mobile() { STANDARD_EDGE.min(crate::memory::preview_max_px()) } else { STANDARD_EDGE };
+    if edge <= floor {
+        return floor;
+    }
+    edge.clamp(floor, 8192).next_multiple_of(512)
 }
 
 /// What starts a build once its photos' jobs are planned.

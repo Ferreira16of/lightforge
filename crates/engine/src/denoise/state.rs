@@ -44,7 +44,7 @@ impl Pace {
             Pace::Full => cores * 4 / 5,
         }
         .clamp(1, 16);
-        cap.map_or(n, |c| n.min(c.max(1) as usize))
+        crate::memory::capped_render_threads(cap.map_or(n, |c| n.min(c.max(1) as usize)))
     }
 }
 

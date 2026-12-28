@@ -75,7 +75,7 @@ pub fn slider_named(ui: &mut Ui, spec: &ControlSpec, value: f64, enabled: bool, 
     if !real(ui) {
         return SliderOut::default();
     }
-    summarize(&shown.events, value)
+    snap_to_default(ui, spec, egui::Id::NULL, summarize(&shown.events, value))
 }
 
 /// [`slider_salted`] that paints `short` and is heard by its control's own label: the Channel Mixer draws "Red",
@@ -87,7 +87,7 @@ pub(crate) fn slider_short(ui: &mut Ui, spec: &ControlSpec, value: f64, enabled:
     if !real(ui) {
         return SliderOut::default();
     }
-    summarize(&shown.events, value)
+    snap_to_default(ui, spec, salt, summarize(&shown.events, value))
 }
 
 /// [`slider_salted`] with the Kelvin temperature's track on `kelvin` (Settings ▸ Interface ▸ Temp slider scale);
@@ -106,7 +106,7 @@ pub(crate) fn slider_on(
     if !real(ui) {
         return SliderOut::default();
     }
-    summarize(&shown.events, value)
+    snap_to_default(ui, spec, salt, summarize(&shown.events, value))
 }
 
 /// [`slider`], its state kept apart per `salt` (the photo it edits).
@@ -120,7 +120,35 @@ pub(crate) fn slider_row(ui: &mut Ui, row: &Row<'_>) -> SliderOut {
     if !real(ui) {
         return SliderOut::default();
     }
-    summarize(&shown.events, row.value)
+    snap_to_default(ui, row.spec, row.salt, summarize(&shown.events, row.value))
+}
+
+/// Snap no zero (Lightforge, dedo): durante um arrasto, valores a até 1,5%
+/// do curso do slider do valor padrão (zero na maioria dos ajustes) grudam
+/// nele, para voltar ao neutro sem precisão de mouse. O curso, não a faixa
+/// de valores: na temperatura Kelvin (2000–50000, curso não linear) 1,5% da
+/// faixa são 720 K e o arrasto perto do padrão de 6500 K nunca saía do snap.
+/// Valor digitado/tecla (Set, que
+/// começa e termina no mesmo passe) nunca é grudado. Toque longo e os
+/// equivalentes de toque que já existem na linha: tocar no valor para
+/// digitar, toque duplo no rótulo/thumb para redefinir.
+fn snap_to_default(ui: &Ui, spec: &ControlSpec, salt: egui::Id, mut out: SliderOut) -> SliderOut {
+    let key = egui::Id::unique(("lightforge-slider-drag", spec.id, salt));
+    let dragging = ui.data(|d| d.get_temp::<bool>(key)).unwrap_or(false);
+    if out.drag_started && !out.drag_stopped {
+        ui.data_mut(|d| d.insert_temp(key, true));
+    }
+    if (dragging || (out.drag_started && !out.drag_stopped))
+        && let Some(value) = out.value
+    {
+        if spec.default >= spec.min && spec.default <= spec.max && (spec.position(value) - spec.position(spec.default)).abs() <= 0.015 {
+            out.value = Some(spec.default);
+        }
+    }
+    if out.drag_stopped || out.cancelled {
+        ui.data_mut(|d| d.remove::<bool>(key));
+    }
+    out
 }
 
 /// Whether this pass acts: never a sizing pass or the framework's measuring pass.
@@ -203,7 +231,54 @@ fn field_named(ui: &mut Ui, row: &Row<'_>, spoken: Option<&str>) -> Shown {
 }
 
 /// [`field_named`] with the Kelvin temperature's track on `kelvin`.
+///
+/// A main control (one with a glossary entry, [`super::glossario`]) also gets a tappable `?`
+/// beside the row — hover does not exist on a phone — opening "o que isso faz?" in plain words
+/// under the slider. Controls without an entry keep the exact row they always had.
 pub(crate) fn field_on(ui: &mut Ui, row: &Row<'_>, spoken: Option<&str>, kelvin: KelvinScale) -> Shown {
+    // The `?` never disappears on a narrow panel: a small phone is exactly where it is needed.
+    // It is a full 48 dp touch target; the slider takes whatever width is left.
+    let Some(entrada) = super::glossario::entrada(row.spec.id) else {
+        return field_on_inner(ui, row, spoken, kelvin);
+    };
+    let pt_br = crate::i18n::language() == crate::i18n::Locale::PtBr;
+    let open_id = egui::Id::unique(("glossario-aberto", entrada.id));
+    let mut open = ui.data(|d| d.get_temp::<bool>(open_id)).unwrap_or(false);
+    let shown = ui
+        .horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            let room = (ui.available_width() - 52.0).max(48.0);
+            let shown = ui.allocate_ui_with_layout(egui::vec2(room, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+                ui.set_min_width(room);
+                ui.set_max_width(room);
+                field_on_inner(ui, row, spoken, kelvin)
+            });
+            let pergunta = if pt_br { "O que isso faz?" } else { "What does this do?" };
+            let button = ui
+                .add_sized([48.0, 48.0], egui::Button::new(egui::RichText::new("?").strong()).selected(open))
+                .on_hover_text(pergunta);
+            button.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, pergunta));
+            if real(ui) {
+                super::register_response(format!("glossario:{}", row.spec.id), button.rect, &button);
+                if button.clicked() {
+                    open = !open;
+                    ui.data_mut(|d| d.insert_temp(open_id, open));
+                }
+            }
+            shown.inner
+        })
+        .inner;
+    if open {
+        ui.horizontal(|ui| {
+            ui.add_space(12.0);
+            ui.label(egui::RichText::new(entrada.texto(pt_br)).color(crate::theme::Tokens::get(ui.ctx()).text_dim));
+        });
+        ui.add_space(4.0);
+    }
+    shown
+}
+
+fn field_on_inner(ui: &mut Ui, row: &Row<'_>, spoken: Option<&str>, kelvin: KelvinScale) -> Shown {
     let spec = row.spec;
     let name = crate::i18n::tr(row.label.unwrap_or(spec.label)).to_owned();
     let id = ui.scope_id().with(("lc-slider", spec.id, row.salt));

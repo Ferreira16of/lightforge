@@ -60,18 +60,23 @@ pub(crate) fn role_size(role: craft::theme::TypeRole) -> Option<f32> {
 /// One current derived size set per context. Changes replace it rather than accumulating
 /// width/theme/scale entries, while an unchanged extent retains the SDK token-cache identity.
 fn shell_sizes(ctx: &egui::Context) -> Arc<craft::theme::AppSizes> {
-    let extent = crate::panels::strip::shell_extent(ctx);
+    // Retrato Lightforge: sem rail lateral (a tira vira barra inferior
+    // rotulada), a largura volta para a foto/grade.
+    let extent = if crate::mobile_shell::bottom_nav(ctx) { 0.0 } else { crate::panels::strip::shell_extent(ctx) };
+    let title = crate::mobile_shell::top_bar_height(ctx).unwrap_or(42.0);
     let key = egui::Id::unique("lightcraft-shell-sizes");
     ctx.data_mut(|data| {
-        if let Some((previous, sizes)) = data.get_temp::<(f32, Arc<craft::theme::AppSizes>)>(key)
+        if let Some((previous, previous_title, sizes)) = data.get_temp::<(f32, f32, Arc<craft::theme::AppSizes>)>(key)
             && previous == extent
+            && previous_title == title
         {
             return sizes;
         }
         let mut sizes = SIZES.as_ref().clone();
         sizes.all.insert("size.rail.width".into(), craft::theme::SizeValue::Number(extent));
+        sizes.all.insert("size.bar.title".into(), craft::theme::SizeValue::Number(title));
         let sizes = Arc::new(sizes);
-        data.insert_temp(key, (extent, Arc::clone(&sizes)));
+        data.insert_temp(key, (extent, title, Arc::clone(&sizes)));
         sizes
     })
 }
@@ -109,6 +114,20 @@ pub(super) fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     // Reservations use intrinsic frame/content metrics. Running legacy panels to measure would
     // register phantom hits and handle real input twice, at different origins.
     let host_style = ui.style().clone();
+    // Lightforge: safe area de verdade (insets do host encolhem a área útil)
+    // e, no retrato, a barra inferior rotulada reservada embaixo. O resto é
+    // a shell original, nos mesmos painéis e ordem.
+    let full = ui.max_rect();
+    let safe = crate::mobile_shell::safe_insets(ui.ctx()).shrink(full);
+    let plan = crate::mobile_shell::plan_for(ui.ctx());
+    let nav_h = if plan.bottom_nav_visible { plan.bottom_nav_height_dp.max(56.0) } else { 0.0 };
+    if safe != full || nav_h > 0.0 {
+        let chrome = crate::theme::Tokens::get(ui.ctx()).chrome;
+        ui.painter().rect_filled(full, 0.0, chrome);
+    }
+    let body_rect = egui::Rect::from_min_max(safe.min, egui::pos2(safe.right(), (safe.bottom() - nav_h).max(safe.top() + 1.0)));
+    let mut body_ui = ui.new_child(egui::UiBuilder::new().id_salt("lightforge-shell-body").max_rect(body_rect));
+    let ui = &mut body_ui;
     AppShell::new(WindowKey::main())
         .screen_mode(Bind::given(ScreenMode::Standard))
         .allow_reveal(false)
@@ -146,6 +165,15 @@ pub(super) fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
             egui::CentralPanel::default().frame(egui::Frame::NONE.fill(chrome)).show(ui, |ui| crate::docking::show(app, ui));
         })
         .show(ui, app);
+    if nav_h > 0.0 {
+        let nav_rect = egui::Rect::from_min_max(egui::pos2(safe.left(), safe.bottom() - nav_h), safe.max);
+        let mut nav_ui = ui.new_child(egui::UiBuilder::new().id_salt("lightforge-bottom-nav-host").max_rect(nav_rect));
+        nav_ui.set_clip_rect(nav_rect);
+        crate::panels::strip::show_bottom(app, &mut nav_ui);
+    }
+    // Lightforge: escolher fotos deslizando (camada sobre o corpo, sem
+    // cobrir a barra inferior; foto e marca são as originais do engine).
+    crate::culling::show(app, ui);
 }
 
 #[cfg(test)]

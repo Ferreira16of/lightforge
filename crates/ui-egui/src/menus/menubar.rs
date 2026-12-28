@@ -494,8 +494,11 @@ pub(crate) fn selection_deleted(app: &LightcraftApp) -> bool {
 /// Restore and Delete Permanently replace Delete for photos in Recently Deleted.
 fn host_supports(app: &LightcraftApp, id: &str) -> bool {
     match id {
+        // Lightforge (Android): sem comunidade/marca ArtCraft, sem ajuda/feedback
+        // do upstream e sem updater proprio (atualizacao e pacote novo).
+        "app.discord" | "app.artcraft" | "app.website" | "app.help" | "app.feedback" if cfg!(target_os = "android") => false,
         // Nightly is updated by the ArtCraft Launcher: the Help item would query the stable feed.
-        "app.checkForUpdates" => !crate::channel::is_nightly(),
+        "app.checkForUpdates" => !cfg!(target_os = "android") && !crate::channel::is_nightly(),
         "app.newLibrary" | "app.openLibrary" => app.services.picker.is_some() || app.services.pick_folder.is_some(),
         "file.importLightroom" => app.services.picker.is_some() || app.services.pick_lightroom_catalog.is_some(),
         "file.backupLibrary" => app.services.backup_library.is_some(),

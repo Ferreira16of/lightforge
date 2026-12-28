@@ -55,7 +55,24 @@ pub mod slide_overlays;
 pub mod slide_templates;
 pub mod slide_titles;
 
-/// (id, label) of the tabs, in order.
+/// (id, label) of the tabs, in order. Android (Lightforge) has no AI Agents
+/// page: there is no ArtCraft Launcher switch on the phone, and the command
+/// that opens a tab validates against this list, so it stays unreachable.
+#[cfg(target_os = "android")]
+pub const TABS: &[(&str, &str)] = &[
+    ("general", "General"),
+    ("import", "Import"),
+    ("performance", "Performance"),
+    ("display", "Display"),
+    ("interface", "Interface"),
+    ("integrations", "Integrations"),
+    ("slideshow", "Slideshow"),
+    ("map", "Map"),
+    ("faces", "Faces"),
+    ("denoise", "AI Denoise"),
+    ("aidefringe", "AI Defringe"),
+];
+#[cfg(not(target_os = "android"))]
 pub const TABS: &[(&str, &str)] = &[
     ("general", "General"),
     ("import", "Import"),
@@ -86,7 +103,7 @@ pub fn body(app: &mut LightcraftApp, ui: &mut egui::Ui, tab: &str) {
         "interface" => interface_tab(app, ui, &t),
         "integrations" => {
             // the Immich client and its workers are native-only; the web build says so
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
             crate::immich::settings_tab(app, ui, &t);
             #[cfg(target_arch = "wasm32")]
             ui.label(crate::i18n::tr("Immich import is available in the desktop app."));

@@ -23,7 +23,6 @@ chrono = { workspace = true }
 thiserror = { workspace = true }
 rayon = { workspace = true }
 miniz_oxide = { workspace = true }
-craft-image-codecs = { workspace = true }
 
 [dev-dependencies]
 # tests record why they skip (`cargo xtask ci` lists the skips)
@@ -35,3 +34,11 @@ jixel = { workspace = true }
 sha2 = { version = "0.11", default-features = false }
 # Peak-heap regression tests (tests/sr2_heap.rs); not a product dependency.
 dhat = { workspace = true }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+craft-image-codecs = { workspace = true }
+
+[target.'cfg(target_os = "android")'.dependencies]
+# Sem jxl-encode na v1 Android (export JPEG XL fora, decisao 2026-12-27);
+# demais formatos default mantidos.
+craft-image-codecs = { workspace = true, default-features = false, features = ["dds", "dicom", "dpx", "exr", "fits", "iff", "jp2", "jpegls", "pnm", "tga", "tiff", "webp", "xpm"] }

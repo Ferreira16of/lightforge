@@ -304,7 +304,7 @@ fn may_close_with(app: &mut LightcraftApp, check_tasks: bool) -> bool {
         }
         // A cancelled Immich run is off the activity list before its last poll sets `finished`; the
         // downloads it already finished still have to join the library, so quitting waits for it.
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
         if check_tasks && names.is_empty() && app.session.immich_import.as_ref().is_some_and(|j| j.finished.is_none()) {
             names.push(crate::i18n::tr("Importing from Photo Server"));
         }

@@ -8,11 +8,11 @@ impl LightcraftApp {
     /// Requests abandoned by their sender are skipped rather than executed late.
     pub(super) fn drain_control(&mut self, ctx: &egui::Context) {
         // the agent link's requests (Settings › AI Agents) run through the same methods as `--control`'s
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
         let from_agents = self.agents.sync(ctx);
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(any(target_arch = "wasm32", target_os = "android"))]
         let from_agents: Vec<control::ControlRequest> = Vec::new();
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
         self.end_agents_page_refusal();
         let rx = self.control_rx.take();
         let queued = rx.iter().flat_map(|rx| rx.try_iter()).collect::<Vec<_>>();
@@ -49,7 +49,7 @@ impl LightcraftApp {
 
     /// Settings is closed: control input that reached Settings › AI Agents while it was open no
     /// longer keeps the person's own changes there from being saved.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
     pub(crate) fn end_agents_page_refusal(&mut self) {
         if !matches!(self.ui.dialog, Some(crate::state::Dialog::Settings { .. })) {
             self.agents.page_by_control = false;

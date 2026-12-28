@@ -91,7 +91,7 @@ pub(super) fn name_family(name: &str) -> String {
 /// Threads for `jobs` file reads (probes, copies) at once.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn workers(jobs: usize) -> usize {
-    std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(1, 8).min(jobs.max(1))
+    crate::memory::capped_render_threads(std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(1, 8)).min(jobs.max(1))
 }
 
 /// Files per batch for a caller that prepares an import in batches ([`ImportJob::prepare_files`]):

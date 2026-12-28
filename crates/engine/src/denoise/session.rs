@@ -501,8 +501,14 @@ impl Session {
     }
 
     /// The cache's size limit in bytes (the default without a models folder).
+    /// On a phone it is also held to the free-space/class disk cap: the
+    /// desktop default (20 GiB) would fill a phone's storage by itself.
     pub(crate) fn denoise_cache_limit(&self) -> u64 {
-        self.denoise.models_dir.as_deref().map(read_settings).unwrap_or_default().cache_bytes()
+        let want = self.denoise.models_dir.as_deref().map(read_settings).unwrap_or_default().cache_bytes();
+        match crate::memory::disk_cache_cap(self.disk_alert.space.map(|sp| sp.available)) {
+            Some(cap) => want.min(cap),
+            None => want,
+        }
     }
 
     /// [`Self::denoise_evict`] for a limit of `limit` bytes.

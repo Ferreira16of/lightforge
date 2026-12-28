@@ -2130,7 +2130,7 @@ impl Session {
     /// Clean up batches from abandoned Immich imports once their commit workers answer. This runs
     /// on the session thread so it can consult the live catalog: a copy another import has already
     /// cataloged is that import's photo and must survive.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
     fn poll_retired_immich(&mut self) {
         if !self.retired_immich.is_empty() {
             let retired = std::mem::take(&mut self.retired_immich);
@@ -2168,7 +2168,7 @@ impl Session {
     /// the synchronous path uses (one undo step) — into the library the run started in, never
     /// one opened after it. Cheap when nothing has moved; call it every frame while the dialog
     /// is open.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
     pub fn poll_immich_import(&mut self) {
         self.poll_retired_immich();
         let Some(mut job) = self.immich_import.take() else { return };
@@ -2198,7 +2198,7 @@ impl Session {
     /// undo step, and the first imported photo becomes the selection. The staged folder is
     /// removed on every ending — success, a dead commit worker, a missing commit — so a failed
     /// run leaves nothing behind in temp.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
     fn finish_immich_commit(&mut self, job: &mut crate::cmd::immich::ImmichImportJob, mut msg: crate::cmd::immich::CommitMsg) {
         let mut batch = match &mut msg {
             crate::cmd::immich::CommitMsg::Prepared { batch, cache } => {
@@ -2277,7 +2277,7 @@ impl Session {
 
     /// Stop a running background Immich import (the dialog's Cancel): in-flight transfers stop at
     /// the next chunk, no new file is started, and the finished downloads still join the library.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
     pub fn cancel_immich_import(&mut self) {
         if let Some(job) = self.immich_import.as_mut() {
             job.cancel();
@@ -2289,7 +2289,7 @@ impl Session {
     /// to stop (a download ends at its next chunk, the commit worker between files); what a commit
     /// worker had copied is checked against the catalog like any abandoned batch, and what it still
     /// holds after the wait is left to the operating system, apart from the staging folder.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
     pub fn stop_immich_import_at_exit(&mut self, wait: std::time::Duration) {
         let deadline = std::time::Instant::now() + wait;
         if let Some(mut job) = self.immich_import.take()
@@ -2331,12 +2331,24 @@ impl Session {
 
     /// Make room for the previews being prepared and those a previous build left on disk.
     /// In particular the grid can write thumbnails before the loupe first reports its size.
+    /// On a phone the desktop formula's 2 GiB floor is gone: the budget is the
+    /// smaller of what the library's previews need and the free-space/class
+    /// cap ([`crate::memory::disk_cache_cap`], from the last free-space
+    /// reading; conservative until one lands, then refit by
+    /// [`Session::poll_disk_space`]). An explicit `cache_mb` still wins
+    /// ([`Session::cache_bytes`]).
     pub fn automatic_cache_bytes(&self) -> u64 {
         let edge = self.prep.prepared.iter().map(|p| p.edge).fold(self.loupe_edge.max(self.prep.largest_loupe), usize::max);
         let photos = self.catalog.len();
         let browsing = crate::media::preview_extra_bytes(crate::cmd::previews::preview_step(edge)).saturating_mul(photos as u64);
         let reserved = self.prep.reservations.iter().fold(self.prep.retained_extra, |bytes, b| bytes.saturating_add(b.sizes.planned));
-        crate::media::disk_cache_bytes(photos, browsing.max(reserved))
+        let want = crate::media::disk_cache_bytes(photos, browsing.max(reserved));
+        match crate::memory::disk_cache_cap(self.disk_alert.space.map(|sp| sp.available)) {
+            // no floor on a phone: a small library on a nearly full drive
+            // gets the cap, not 2 GiB of promises against free space it lacks
+            Some(cap) => want.min(cap),
+            None => want,
+        }
     }
 
     /// A cache hint is not a user edit. Keep it in memory for the next preferences

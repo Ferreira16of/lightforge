@@ -10,10 +10,18 @@
 // sysmem/wincolor/cameras — desvio documentado para o host Android).
 #![allow(unsafe_code)]
 
+pub mod biblioteca;
+pub mod camera;
+pub mod catalogo;
+pub mod fila_backup;
 pub mod locale;
+pub mod memoria;
 
 #[cfg(target_os = "android")]
 mod host;
+
+#[cfg(target_os = "android")]
+pub mod ponte_android;
 
 #[cfg(target_os = "android")]
 pub use host::android_main;

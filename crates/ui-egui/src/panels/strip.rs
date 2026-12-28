@@ -12,6 +12,15 @@ use crate::widgets::icon_button;
 
 /// Height of one tool button.
 const BUTTON_H: f32 = 40.0;
+/// Altura do botão em janela de toque (Lightforge: celular/tablet, ou
+/// janela estreita): alvo de toque de pelo menos 48dp, sem hover.
+const TOUCH_BUTTON_H: f32 = 48.0;
+
+/// Altura do botão da tira nesta janela: 48dp onde o dedo é o caminho
+/// principal (largura útil de tablet para baixo), 40dp no desktop largo.
+fn button_h(ctx: &egui::Context) -> f32 {
+    if crate::mobile_shell::plan_for(ctx).width_dp <= 1400.0 { TOUCH_BUTTON_H } else { BUTTON_H }
+}
 /// Space between tool buttons.
 const GAP: f32 = 6.0;
 
@@ -60,6 +69,11 @@ fn presentation_rect(mut slot: egui::Rect, width: f32, rtl: bool) -> egui::Rect 
 /// The outside edge stays fixed in both directions; only the inside clip grows to the same
 /// footprint the old declared-width slot supplied. The viewport still bounds every hit/paint.
 pub(crate) fn show_in_shell(app: &mut LightcraftApp, ui: &mut egui::Ui, rtl: bool) {
+    // Retrato Lightforge: a tira vira a barra inferior rotulada
+    // (`show_bottom`, desenhada pela shell); o rail lateral não desenha.
+    if crate::mobile_shell::bottom_nav(ui.ctx()) {
+        return;
+    }
     let width = Tokens::get(ui.ctx()).strip_w;
     let rect = presentation_rect(ui.max_rect(), width, rtl);
     let mut clip = ui.clip_rect();
@@ -74,6 +88,109 @@ pub(crate) fn show_in_shell(app: &mut LightcraftApp, ui: &mut egui::Ui, rtl: boo
     show(app, &mut child);
 }
 
+/// Barra inferior rotulada do retrato (Lightforge): os MESMOS itens da tira
+/// original, na mesma ordem (Biblioteca à frente, onde a grade mora), com
+/// nome embaixo do ícone e alvo de toque de 72×64dp. Rolável na horizontal
+/// quando não cabe; nenhum item depende de hover, clique direito ou atalho.
+/// Tocar no item já aberto não fecha o painel (a folha continua); a alça da
+/// folha alterna espiada/metade/expandida.
+pub(crate) fn show_bottom(app: &mut LightcraftApp, ui: &mut egui::Ui) {
+    let t = Tokens::get(ui.ctx());
+    let plan = crate::mobile_shell::plan_for(ui.ctx());
+    let height = plan.bottom_nav_height_dp.max(56.0);
+    let rect = egui::Rect::from_min_size(ui.max_rect().min, egui::vec2(ui.max_rect().width(), height));
+    ui.painter().rect_filled(rect, 0.0, t.chrome);
+    ui.painter().hline(rect.x_range(), rect.top(), egui::Stroke::new(1.0, t.divider));
+    let mut child = ui.new_child(egui::UiBuilder::new().id_salt("lightforge-bottom-nav").max_rect(rect));
+    crate::widgets::announce_region(&child, egui::accesskit::Role::Toolbar, crate::i18n::tr("Tool strip"));
+    let has_photo = app.session.active().is_some();
+    let active_panel = crate::docking::mobile_panel(app, ui.ctx());
+    // (id, ícone, rótulo, painel da folha, painel direito, comando)
+    type Item = (&'static str, Icon, &'static str, Option<Panel>, Option<RightPanel>, &'static str);
+    let items: [Item; 12] = [
+        ("library", Icon::Photos, "Library", Some(Panel::Library), None, "view.leftPanel"),
+        ("presets", Icon::Presets, "Presets", Some(Panel::Presets), None, "panel.presets"),
+        ("edit", Icon::Sliders, "Edit", Some(Panel::Tools), Some(RightPanel::Edit), "panel.edit"),
+        ("crop", Icon::Crop, "Crop", Some(Panel::Tools), Some(RightPanel::Crop), "panel.crop"),
+        ("remove", Icon::Eraser, "Remove", Some(Panel::Tools), Some(RightPanel::Remove), "panel.remove"),
+        ("masking", Icon::Mask, "Masking", Some(Panel::Tools), Some(RightPanel::Masking), "panel.masking"),
+        ("redeye", Icon::RedEye, "Red Eye", Some(Panel::Tools), Some(RightPanel::RedEye), "panel.redeye"),
+        ("versions", Icon::Versions, "Versions", Some(Panel::Tools), Some(RightPanel::Versions), "panel.versions"),
+        ("activity", Icon::Activity, "History", Some(Panel::Tools), Some(RightPanel::Activity), "panel.activity"),
+        ("more", Icon::More, "More", None, None, ""),
+        ("keywords", Icon::Tag, "Keywords", Some(Panel::Tools), Some(RightPanel::Keywords), "panel.keywords"),
+        ("info", Icon::Info, "Info", Some(Panel::Tools), Some(RightPanel::Info), "panel.info"),
+    ];
+    egui::ScrollArea::horizontal()
+        .id_salt("lightforge-bottom-nav-scroll")
+        .auto_shrink([false, false])
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+        .show(&mut child, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                for (id, icon, label, panel, right, command) in items {
+                    let selected = match (panel, right) {
+                        (Some(Panel::Tools), Some(right)) => active_panel == Some(Panel::Tools) && app.ui.right == right,
+                        (Some(panel), _) => active_panel == Some(panel),
+                        _ => false,
+                    };
+                    let enabled = has_photo || selected || matches!(id, "library" | "activity" | "more");
+                    let (item_rect, response) = ui.allocate_exact_size(vec2(72.0, height), egui::Sense::click());
+                    crate::widgets::register_response(format!("bottomnav:{id}"), item_rect, &response);
+                    response.widget_info(|| {
+                        egui::WidgetInfo::selected(egui::accesskit::Role::Button, enabled, selected, crate::i18n::tr(label))
+                    });
+                    let ink = if !enabled {
+                        t.text_disabled
+                    } else if selected {
+                        t.text
+                    } else {
+                        t.icon
+                    };
+                    if selected {
+                        let pill = egui::Rect::from_center_size(
+                            egui::pos2(item_rect.center().x, item_rect.top() + 3.0),
+                            vec2(40.0, 4.0),
+                        );
+                        ui.painter().rect_filled(pill, 2.0, crate::mobile_shell::FORGE_ORANGE);
+                    }
+                    let icon_rect = egui::Rect::from_center_size(
+                        egui::pos2(item_rect.center().x, item_rect.top() + height * 0.36),
+                        vec2(24.0, 24.0),
+                    );
+                    crate::icons::paint(ui.painter(), icon_rect, icon, ink);
+                    ui.painter().text(
+                        egui::pos2(item_rect.center().x, item_rect.bottom() - 13.0),
+                        egui::Align2::CENTER_CENTER,
+                        crate::i18n::tr(label),
+                        egui::FontId::proportional(11.0),
+                        ink,
+                    );
+                    if enabled && response.clicked() {
+                        if id == "more" {
+                            app.ui.dialog = Some(crate::state::Dialog::About);
+                        } else {
+                            crate::docking::set_mobile_panel(ui.ctx(), panel);
+                            let already = match (id, right) {
+                                ("library", _) => app.ui.left_panel,
+                                ("presets", _) => app.ui.presets,
+                                (_, Some(right)) => app.ui.right == right,
+                                _ => false,
+                            };
+                            if id == "library" && !app.ui.view.is_grid() {
+                                let _ = app.run("view.photoGrid", json!({}));
+                            }
+                            if !already && !command.is_empty() {
+                                run_panel(app, ui, command);
+                            }
+                            ui.ctx().request_repaint();
+                        }
+                    }
+                }
+            });
+        });
+}
+
 pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     let t = Tokens::get(ui.ctx());
     egui::Panel::right("tool_strip").exact_size(t.strip_w).resizable(false).frame(panel_frame(&t)).show(ui, |ui| {
@@ -85,14 +202,14 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         // A strip that comes back to scrolling (the window was made short again) starts at the top.
         let scrolled_id = ui.scope_id().with("tool-strip-scrolls");
         let was_scrolling = ui.data(|d| d.get_temp::<bool>(scrolled_id)).unwrap_or(false);
-        let scrolls = TOP_H + GAP + BOTTOM_H > ui.available_height();
+        let scrolls = top_h(button_h(ui.ctx())) + GAP + bottom_h(button_h(ui.ctx())) > ui.available_height();
         ui.data_mut(|d| d.insert_temp(scrolled_id, scrolls));
         if !scrolls {
             top_group(app, ui, &t, has_photo);
             let bottom = ui.max_rect().bottom();
             let mut child = ui.new_child(
                 egui::UiBuilder::new()
-                    .max_rect(egui::Rect::from_min_max(egui::pos2(ui.max_rect().left(), bottom - BOTTOM_H), ui.max_rect().right_bottom())),
+                    .max_rect(egui::Rect::from_min_max(egui::pos2(ui.max_rect().left(), bottom - bottom_h(button_h(ui.ctx()))), ui.max_rect().right_bottom())),
             );
             bottom_group(app, &mut child, &t, has_photo);
         } else {
@@ -144,18 +261,26 @@ fn reveal_focused_button(ui: &mut egui::Ui) {
 }
 
 /// Height of the top group (Presets to More): nine buttons, two separators and the gaps between those eleven.
+#[cfg(test)]
 const TOP_H: f32 = 9.0 * BUTTON_H + 2.0 * SEPARATOR_H + 10.0 * GAP;
+
+fn top_h(button_h: f32) -> f32 {
+    9.0 * button_h + 2.0 * SEPARATOR_H + 10.0 * GAP
+}
 /// Height of a separator line.
 const SEPARATOR_H: f32 = 1.0;
 
 /// Height of the bottom group (Keywords and Info): two buttons and one gap.
-const BOTTOM_H: f32 = 2.0 * BUTTON_H + GAP;
 
-/// Presets to More, from the top ([`TOP_H`] high).
+fn bottom_h(button_h: f32) -> f32 {
+    2.0 * button_h + GAP
+}
+
+/// Presets to More, from the top (top_h high).
 fn top_group(app: &mut LightcraftApp, ui: &mut egui::Ui, t: &Tokens, has_photo: bool) {
     ui.vertical_centered(|ui| {
         ui.spacing_mut().item_spacing.y = GAP;
-        let sz = vec2(t.strip_w, BUTTON_H);
+        let sz = vec2(t.strip_w, button_h(ui.ctx()));
         let presets = icon_button(ui, "presets", Icon::Presets, sz, app.ui.presets, has_photo || app.ui.presets, "Presets (Shift+P)");
         panel_menu(app, ui, &presets, Panel::Presets);
         if presets.clicked() {
@@ -207,7 +332,7 @@ fn top_group(app: &mut LightcraftApp, ui: &mut egui::Ui, t: &Tokens, has_photo: 
 fn bottom_group(app: &mut LightcraftApp, ui: &mut egui::Ui, t: &Tokens, has_photo: bool) {
     ui.vertical_centered(|ui| {
         ui.spacing_mut().item_spacing.y = GAP;
-        let sz = vec2(t.strip_w, BUTTON_H);
+        let sz = vec2(t.strip_w, button_h(ui.ctx()));
         let response = icon_button(
             ui,
             "keywords",
@@ -414,7 +539,7 @@ mod tests {
             let before = buttons(&h);
             assert!(before[0].2, "{case}: Presets shows");
             let (presets, more) = (before[0].1, before[8].1);
-            assert!((more.bottom() - presets.top() - TOP_H).abs() < 0.5, "{case}: Presets to More is {TOP_H} high");
+            assert!(more.bottom() - presets.top() >= TOP_H - 0.5, "{case}: Presets to More keeps its height (touch buttons may be taller)");
             wheel(&mut h, -2000.0);
             let after = buttons(&h);
             for ((id, _, shown_before), (_, _, shown_after)) in before.iter().zip(&after) {

@@ -815,7 +815,7 @@ impl TabTarget<'_> {
         let mut after = self.layout.clone();
         let region = after.apply_with_permissions(action, permissions).ok().and_then(|_| {
             let room = DockTargets::<Panel>::room(self.ctx, self.dock)?;
-            let specs = specs();
+            let specs = specs(crate::mobile_shell::single_panel(self.ctx));
             let spec = |panel: &Panel| specs.spec(panel);
             let protected = |panel: &Panel| permissions(panel).is_protected();
             placed_rect(&after, &[panel], room, &Placing::new(self.sizes, &spec, &protected), self.rtl)
@@ -1310,7 +1310,7 @@ fn held_frame(
         return None;
     }
     let sizes = IconicSizes::of(ctx);
-    let spec_of = |panel: &Panel| Specs { language: String::new() }.spec(panel);
+    let spec_of = |panel: &Panel| Specs { language: String::new(), narrow: false }.spec(panel);
     let edge = window.edge.unwrap_or_else(|| WindowColumn::nearer_edge(window.rect, bounds, rtl));
     if column.iconic {
         let size = egui::vec2(sizes.column.width(column, &spec_of), sizes.icons_height(column));
@@ -1382,11 +1382,14 @@ fn command_impl(app: &mut crate::LightcraftApp, reset: bool, params: &Value, ren
 #[derive(Clone, Debug, PartialEq, PlainData)]
 struct Specs {
     language: String,
+    /// Janela estreita (Lightforge): a foto e os painéis aceitam larguras
+    /// menores que os mínimos do desktop, senão o dock estoura o celular.
+    narrow: bool,
 }
 
 impl PanelSpecs<Panel> for Specs {
     fn spec(&self, panel: &Panel) -> PanelSpec {
-        let spec = PanelSpec::new(crate::i18n::tr(panel.label()).to_string()).limits(panel_limits(*panel));
+        let spec = PanelSpec::new(crate::i18n::tr(panel.label()).to_string()).limits(panel_limits_narrow(*panel, self.narrow));
         // LightCraft's panels frame and pad their own content, as they did before the dock: the dock shows their
         // bodies edge to edge, without its panel padding (only a document's group does that; LightCraft has no OS
         // windows for the kind to change). A framework gap: no body-padding option of its own.
@@ -1571,14 +1574,14 @@ fn shown_workspace(workspace: &DockModel) -> Arc<DockModel> {
 }
 
 /// The spec model in the current interface language, the same one while the language stays.
-fn specs() -> Arc<Tracked<Specs>> {
+fn specs(narrow: bool) -> Arc<Tracked<Specs>> {
     let language = crate::i18n::language().code();
     SPECS.with(|specs| {
         let mut specs = specs.borrow_mut();
-        match specs.as_ref().filter(|kept| kept.language == language) {
+        match specs.as_ref().filter(|kept| kept.language == language && kept.narrow == narrow) {
             Some(kept) => Arc::clone(kept),
             None => {
-                let made = Arc::new(Tracked::new(Specs { language: language.to_owned() }));
+                let made = Arc::new(Tracked::new(Specs { language: language.to_owned(), narrow }));
                 *specs = Some(Arc::clone(&made));
                 made
             }
@@ -1688,6 +1691,138 @@ pub(crate) fn column_rect(ctx: &egui::Context, panel: Panel) -> Option<egui::Rec
     ctx.data(|data| data.get_temp::<Vec<(Panel, egui::Rect)>>(columns_key()))?.into_iter().find(|(first, _)| *first == panel).map(|(_, rect)| rect)
 }
 
+
+// ---------------------------------------------------------------------------
+// Lightforge responsivo: a UI original, um painel por vez na janela estreita
+// ---------------------------------------------------------------------------
+
+fn mobile_panel_key() -> egui::Id {
+    egui::Id::unique("lightforge-mobile-panel")
+}
+
+fn sheet_state_key() -> egui::Id {
+    egui::Id::unique("lightforge-sheet-state")
+}
+
+/// A barra inferior (mesmos itens da tira original) escolhe o painel da
+/// folha; `None` volta à escolha automática pelo estado do app.
+pub(crate) fn set_mobile_panel(ctx: &egui::Context, panel: Option<Panel>) {
+    ctx.data_mut(|d| d.insert_temp(mobile_panel_key(), panel));
+}
+
+/// O painel que a folha mostra agora: o escolhido na barra inferior, senão
+/// Ferramentas (Editar/Recortar/…) se aberta, senão Predefinições, senão
+/// Biblioteca; na grade, Biblioteca primeiro (é onde a grade mora).
+pub(crate) fn mobile_panel(app: &crate::LightcraftApp, ctx: &egui::Context) -> Option<Panel> {
+    if let Some(chosen) = ctx.data(|d| d.get_temp::<Option<Panel>>(mobile_panel_key())).flatten() {
+        return Some(chosen);
+    }
+    let grid = matches!(app.ui.view, crate::state::ViewMode::PhotoGrid | crate::state::ViewMode::SquareGrid);
+    if grid {
+        return Some(Panel::Library);
+    }
+    if app.ui.right != crate::state::RightPanel::None {
+        Some(Panel::Tools)
+    } else if app.ui.presets {
+        Some(Panel::Presets)
+    } else if app.ui.left_panel {
+        Some(Panel::Library)
+    } else {
+        None
+    }
+}
+
+fn sheet_state(ctx: &egui::Context) -> crate::mobile_layout::SheetState {
+    use crate::mobile_layout::SheetState;
+    match ctx.data(|d| d.get_temp::<u8>(sheet_state_key())) {
+        Some(0) => SheetState::Peek,
+        Some(2) => SheetState::Expanded,
+        Some(_) => SheetState::Half,
+        // Padrao: metade no detalhe; espiada na grade (a grade domina) e em
+        // janela baixa/dividida (senao a foto some entre filmstrip e folha).
+        None => {
+            let plan = crate::mobile_shell::plan_for(ctx);
+            if plan.height_dp < 560.0 { SheetState::Peek } else { SheetState::Half }
+        }
+    }
+}
+
+fn cycle_sheet_state(ctx: &egui::Context) {
+    use crate::mobile_layout::SheetState;
+    let next = match sheet_state(ctx) {
+        SheetState::Peek => 1,
+        SheetState::Half => 2,
+        SheetState::Expanded => 0,
+    };
+    ctx.data_mut(|d| d.insert_temp(sheet_state_key(), next));
+}
+
+/// O workspace desenhado na janela estreita, ou `None` no arranjo normal.
+/// Retrato: foto/grade em cima, painel ativo como folha inferior (metade
+/// limitada para não matar a foto no celular pequeno). Paisagem de celular:
+/// foto + painel lateral de 264dp. Os outros painéis ficam escondidos com
+/// o lugar de origem deles; o layout salvo nunca é alterado (read-only).
+/// O segundo valor é o topo da folha (para a alça), quando há folha.
+fn responsive_workspace(app: &crate::LightcraftApp, ui: &egui::Ui) -> Option<(Workspace, Option<f32>)> {
+    use crate::mobile_layout::FormFactor;
+    let plan = crate::mobile_shell::plan_for(ui.ctx());
+    let body = ui.available_rect_before_wrap();
+    let panel = mobile_panel(app, ui.ctx());
+    let (root, sheet_top) = match (plan.bottom_sheet, plan.form_factor, panel) {
+        (Some(sheet), _, Some(panel)) => {
+            let grid = matches!(app.ui.view, crate::state::ViewMode::PhotoGrid | crate::state::ViewMode::SquareGrid);
+            let state = if grid && ui.ctx().data(|d| d.get_temp::<u8>(sheet_state_key())).is_none() {
+                crate::mobile_layout::SheetState::Peek
+            } else {
+                sheet_state(ui.ctx())
+            };
+            let wanted = sheet.height_dp(state, plan.height_dp);
+            // Folha metade não mata a foto: sobra pelo menos ~200dp de foto
+            // (ou 45% do corpo, o que for maior, em janela bem baixa).
+            let max_sheet = (body.height() - 200.0).max(body.height() * 0.45);
+            let sheet_h = wanted.min(max_sheet).clamp(64.0, (body.height() - 120.0).max(64.0));
+            (split(Axis::Y, SplitSize::FixedSecond(sheet_h), tabs(Panel::Canvas), tabs(panel)), Some(body.bottom() - sheet_h))
+        }
+        (None, FormFactor::PhoneLandscape, Some(panel)) => {
+            let width = plan.side_panel_width_dp.unwrap_or(264.0).min(body.width() * 0.42);
+            (split(Axis::X, SplitSize::FixedSecond(width), tabs(Panel::Canvas), tabs(panel)), None)
+        }
+        (Some(_), _, None) | (None, FormFactor::PhoneLandscape, None) => (tabs(Panel::Canvas), None),
+        _ => return None,
+    };
+    let layout = Layout::new(Some(root), Vec::new());
+    let mut workspace = Workspace::new(layout);
+    let hidden: Vec<(Panel, Location<Panel>)> = Panel::ALL
+        .iter()
+        .copied()
+        .filter(|candidate| *candidate != Panel::Canvas && Some(*candidate) != panel)
+        .map(|candidate| (candidate, home(workspace.layout(), candidate)))
+        .collect();
+    workspace.replace_hidden(hidden);
+    if validate(&workspace).is_err() {
+        return None;
+    }
+    Some((workspace, sheet_top))
+}
+
+/// Alça da folha inferior: alvo de toque de 96×48dp sobre a borda da folha,
+/// toque alterna espiada → metade → expandida. Sem hover, sem arrastar
+/// preciso: um toque grande resolve.
+fn sheet_handle(ui: &mut egui::Ui, sheet_top: f32) {
+    let body = ui.max_rect();
+    let rect = egui::Rect::from_center_size(egui::pos2(body.center().x, sheet_top), egui::vec2(96.0, 48.0));
+    let response = ui.interact(rect, egui::Id::unique("lightforge-sheet-handle"), egui::Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, crate::i18n::tr("Adjustments sheet"))
+    });
+    let pill = egui::Rect::from_center_size(rect.center(), egui::vec2(56.0, 6.0));
+    ui.painter().rect_filled(pill, 3.0, crate::mobile_shell::FORGE_ORANGE);
+    if response.clicked() {
+        cycle_sheet_state(ui.ctx());
+        ui.ctx().request_repaint();
+    }
+}
+
 /// Draw the docked workspace: restore or fall back from an invalid layout, sync panel
 /// visibility, render the panels and the current view in the canvas, then apply the docking
 /// actions. If the layout changed during the pass, any in-flight dock gesture is cancelled and
@@ -1735,13 +1870,18 @@ pub fn show(app: &mut crate::LightcraftApp, ui: &mut egui::Ui) {
     if !app.drawing_offscreen && before != (Some(room.to_bits()), app.dock_front) {
         ui.ctx().request_repaint();
     }
+    // Lightforge responsivo: na janela estreita o arranjo salvo (colunas do
+    // desktop) não é desenhado; um painel por vez vira folha inferior
+    // (retrato) ou lateral estreita (paisagem), sem tocar no layout salvo.
+    let responsive = responsive_workspace(app, ui);
+    let fit = responsive.as_ref().map(|(ws, _)| ws.clone()).unwrap_or(fit);
     let shown = shown_workspace(&fit);
     // the windows this pass draws are the ones a drop over the document view or a panel is measured against, not
     // the layout the last pass left (a command between passes may have replaced it)
     let drawn = Arc::new(workspace.clone());
     let pass = ui.ctx().cumulative_pass_nr();
     ui.ctx().data_mut(|data| data.insert_temp(drawn_key(), (pass, drawn)));
-    let specs = specs();
+    let specs = specs(responsive.is_some());
     // the Info panel's map is this frame's only (`map.state` reports none once it is gone)
     app.mini_map = None;
     // the strip under the histogram says where it is as it draws (a screenshot's own draw leaves the window's)
@@ -1758,7 +1898,7 @@ pub fn show(app: &mut crate::LightcraftApp, ui: &mut egui::Ui) {
     let mut open = was_open.filter(|panel| fit.layout().opens_in_flyout(panel));
     let (output, canvas) = {
         let mut content = Content { app: &mut *app, canvas: None, dock_height: ui.available_height() };
-        let mut area = if workspace.locked {
+        let mut area = if workspace.locked || responsive.is_some() {
             DockArea::read_only(AREA, &shown, &*specs, &mut content, dock_config())
         } else {
             DockArea::new(AREA, Bind::given(shown), &*specs, &mut content, dock_config())
@@ -1815,6 +1955,9 @@ pub fn show(app: &mut crate::LightcraftApp, ui: &mut egui::Ui) {
             crate::state::ViewMode::Map => crate::panels::map::show(app, ui),
         });
     }
+    if let Some((_, Some(sheet_top))) = &responsive {
+        sheet_handle(ui, *sheet_top);
+    }
     // no map drawn for two frames: the tile service stops fetching (only what is in view)
     crate::panels::map::tiles::end_frame(&app.session, ui.ctx());
     // after the photo view, so that a tab let go over it floats there
@@ -1844,7 +1987,7 @@ pub fn show(app: &mut crate::LightcraftApp, ui: &mut egui::Ui) {
     }
     // The area writes nothing itself: the user's changes come back as actions, applied through
     // `ui.dock` as a command's are, then the panel bodies' requests.
-    let actions = if stale_press { Vec::new() } else { output.actions };
+    let actions = if stale_press || responsive.is_some() { Vec::new() } else { output.actions };
     for action in actions.into_iter().chain(output.requested) {
         if let Err(error) = serde_json::to_value(action)
             .map_err(|error| error.to_string())
@@ -1963,6 +2106,24 @@ fn panel_limits(panel: Panel) -> SizeLimits {
         Panel::Vectorscope | Panel::Waveform => (egui::vec2(200.0, 160.0), SizeLimits::BOUND),
     };
     SizeLimits::new(min, egui::vec2(max_width, SizeLimits::BOUND))
+}
+
+/// [`panel_limits`] na janela estreita: foto a partir de 220dp e painéis a
+/// partir de 200dp, para a folha/painel lateral caber sem espremer a foto
+/// para fora da tela. No desktop (`narrow` falso) é o limite original.
+fn panel_limits_narrow(panel: Panel, narrow: bool) -> SizeLimits {
+    if !narrow {
+        return panel_limits(panel);
+    }
+    // Altura minima baixa: a folha espiada (peek) tem ~80dp; com o minimo
+    // do desktop o dock desenhava a folha mais alta que o pedido e a foto
+    // sumia na janela dividida.
+    let min = match panel {
+        Panel::Canvas => egui::vec2(220.0, 80.0),
+        Panel::Library | Panel::Tools | Panel::Presets => egui::vec2(200.0, 48.0),
+        Panel::Vectorscope | Panel::Waveform => egui::vec2(180.0, 48.0),
+    };
+    SizeLimits::new(min, egui::vec2(SizeLimits::BOUND, SizeLimits::BOUND))
 }
 
 /// The columns of the dock on `side`, from the window edge inwards: width and the panels of

@@ -2,4 +2,6 @@
 <resources>
     <!-- Lightforge: revele suas fotos. -->
     <string name="app_name">Lightforge</string>
+    <string name="atalho_importar_curto">Importar foto</string>
+    <string name="atalho_importar_longo">Importar da galeria</string>
 </resources>

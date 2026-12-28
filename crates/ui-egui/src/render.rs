@@ -526,16 +526,12 @@ pub(crate) fn stage_trim_order(sizes: &[(Slot, usize)], budget: usize) -> Vec<Sl
     out
 }
 
-/// The share of the memory budget the per-view stage caches (the loupe's, the zoom window's, the
-/// before / hover renders') may hold together before the idle ones are cleared (see
-/// [`stage_trim_order`] for the open photo's own): they are the decoded-image sized buffers that the
-/// engine's own caches do not count.
-const STAGE_BUDGET_SHARE: usize = 4;
-
-/// The share of the memory budget the thumbnail textures (the grid's and the filmstrip's) may hold
-/// before the ones not on screen are dropped: with the stage caches' share, the part of the budget
-/// that is the UI's own. A smaller budget keeps fewer pictures off screen, a larger one more.
-const THUMB_BUDGET_SHARE: usize = 4;
+// The per-view stage caches (the loupe's, the zoom window's, the before / hover renders')
+// and the thumbnail textures (the grid's and the filmstrip's) each hold a share of the
+// memory budget (`lightcraft_engine::memory::stage_share` / `thumb_share`): a quarter each
+// on the desktop, and on a phone their own shares of the device envelope, so the UI's
+// caches cannot spend what the engine's were promised. A smaller budget keeps fewer
+// pictures off screen, a larger one more.
 
 /// How many failed grid thumbnails are remembered. A failure is remembered so the grid, which
 /// asks every frame, doesn't send the same unreadable file back to the decoder; scrolling through
@@ -548,16 +544,13 @@ const MAX_FAILED_THUMBS: usize = 1024;
 const FAILURE_WARN_BURST: f64 = 20.0;
 const FAILURE_WARN_INTERVAL_MS: f64 = 1000.0;
 
-/// The share of the memory budget that finished import review thumbnails scrolled out of view may
-/// hold, as [`STAGE_BUDGET_SHARE`] is the stage caches': an eighth, so 192 MiB (about fifty of the
-/// largest, 1024 pixels, thousands of the smallest) at the default budget's 1.5 GiB cap, and 8 MiB
-/// at the smallest budget (64 MiB).
-const IMPORT_KEPT_SHARE: usize = 8;
-
 /// Bytes of finished import review thumbnails scrolled out of view kept under a memory budget of
-/// `budget` bytes ([`IMPORT_KEPT_SHARE`]).
+/// `budget` bytes: half the thumbnail share, so an eighth of the budget on the desktop (192 MiB,
+/// about fifty of the largest, 1024 pixels, thousands of the smallest, at the 1.5 GiB cap, and
+/// 8 MiB at the smallest budget of 64 MiB) and half the grade's envelope share on a phone,
+/// never a second thumbnail budget beside it.
 pub fn import_kept_bytes(budget: usize) -> usize {
-    budget / IMPORT_KEPT_SHARE
+    lightcraft_engine::memory::thumb_share(budget) / 2
 }
 
 /// Variant thumbnails kept as textures (LRU), when nothing asks for more.
@@ -731,6 +724,13 @@ pub struct Renderer {
     pub(crate) host_mirrors_textures: bool,
     /// Per-view intermediate results (loupe and "before"), so slider drags redo only what changed.
     stages: HashMap<Slot, Arc<StageCache>>,
+    /// Cancellation token of each view slot's current request: a newer
+    /// request for the slot (the next slider step) sets the old one, so a
+    /// running obsolete draft stops at its next checkpoint instead of
+    /// finishing a picture nobody will see, and queued drafts coalesce in
+    /// the pool as before. On a weak phone (one render worker) this is what
+    /// keeps a drag from queueing behind its own history.
+    cancel_tokens: HashMap<Slot, Arc<std::sync::atomic::AtomicBool>>,
     /// Slot → key of the last quick job requested for it (each is tried once).
     quick_tried: HashMap<Slot, u64>,
     /// The tick of the last [`Self::retry_online_only`]: an online-only answer to a request made before it is stale
@@ -881,10 +881,16 @@ impl Slot {
 #[cfg(test)]
 pub(crate) const TEST_WORKERS: usize = 2;
 
-/// Render workers an app starts with: the machine's job-pool size, at most six (none on wasm).
+/// Render workers an app starts with: the machine's job-pool size, at most six (none on wasm),
+/// and on a phone at most the device class's render cap (weak 1, medium 2, strong 4) — slider
+/// coalescing/cancellation, not parallel stale renders, is what keeps a weak phone responsive.
 #[cfg(not(test))]
 fn default_workers() -> usize {
-    if cfg!(target_arch = "wasm32") { 0 } else { JobPool::<Slot, Finished>::default_threads().min(6) }
+    if cfg!(target_arch = "wasm32") {
+        0
+    } else {
+        lightcraft_engine::memory::capped_render_threads(JobPool::<Slot, Finished>::default_threads().min(6))
+    }
 }
 
 /// Render workers an app starts with in this crate's tests: [`TEST_WORKERS`].
@@ -903,7 +909,11 @@ impl Renderer {
     /// Explicit worker count for hosts and bounded validation runs (one to six on native).
     /// Browser hosts continue to use inline jobs or their installed worker offload.
     pub fn with_worker_threads(threads: usize) -> Self {
-        let threads = if cfg!(target_arch = "wasm32") { 0 } else { threads.clamp(1, 6) };
+        let threads = if cfg!(target_arch = "wasm32") {
+            0
+        } else {
+            lightcraft_engine::memory::capped_render_threads(threads.clamp(1, 6))
+        };
         Renderer {
             #[cfg(test)]
             thumb_jobs_built: 0,
@@ -953,6 +963,7 @@ impl Renderer {
             keep_pixels: false,
             host_mirrors_textures: false,
             stages: HashMap::new(),
+            cancel_tokens: HashMap::new(),
             quick_tried: HashMap::new(),
             online_only_retried_at: 0,
             online_only_opened_at: HashMap::new(),
@@ -1336,6 +1347,9 @@ impl Renderer {
     pub fn release(&mut self, slot: Slot) {
         self.textures.remove(&slot);
         self.stages.remove(&slot);
+        if let Some(token) = self.cancel_tokens.remove(&slot) {
+            token.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
         // and its GPU-resident texture, which can be window-sized (review of PR #1065)
         self.free_native(slot);
     }
@@ -1397,6 +1411,17 @@ impl Renderer {
         );
         // (an offload keeps its own per-view stage caches; the flag tells it to)
         let job = if slot.is_view() || slot == Slot::CurveHistogram { job.with_stages(self.stages.entry(slot).or_default().clone()) } else { job };
+        // supersede the slot's previous request cooperatively (slider drags):
+        // its queued draft coalesces away in the pool, its running draft
+        // stops at the render's next checkpoint
+        let job = if slot.is_view() {
+            if let Some(old) = self.cancel_tokens.insert(slot, Arc::new(std::sync::atomic::AtomicBool::new(false))) {
+                old.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            job.with_cancel(self.cancel_tokens[&slot].clone())
+        } else {
+            job
+        };
         if self.offload.is_some() {
             self.seq += 1;
             let waiting = self.queue.len();
@@ -2391,11 +2416,10 @@ impl Renderer {
         [Slot::Thumb(id), Slot::ThumbQuick(id)].iter().filter_map(|s| self.textures.get(s)).map(Tex::bytes).fold(0, usize::saturating_add)
     }
 
-    /// Bytes the thumbnail textures may hold before the ones not on screen are dropped: a share
-    /// ([`THUMB_BUDGET_SHARE`]) of the memory budget, so a smaller budget keeps fewer and a larger
-    /// one more.
+    /// Bytes the thumbnail textures may hold before the ones not on screen are dropped: their
+    /// share of the memory budget, so a smaller budget keeps fewer and a larger one more.
     pub fn thumb_budget(&self) -> usize {
-        lightcraft_engine::memory::budget() / THUMB_BUDGET_SHARE
+        lightcraft_engine::memory::thumb_share(lightcraft_engine::memory::budget())
     }
 
     /// How many failed grid thumbnails are remembered (see [`MAX_FAILED_THUMBS`]).
@@ -2944,6 +2968,11 @@ impl Renderer {
             // finishes, and a source thrown away with them is decoded again for every tick.
             let (source, look) = if self.requests.get(&slot).map(|request| request.id) != Some(r.request_id) {
                 if !self.is_newer_draft(slot, &r) {
+                    // a cancelled draft still decoded its source: keep it, or
+                    // the superseding draft decodes the file again
+                    if r.rendered.as_ref().is_err_and(|e| e == lightcraft_engine::media::CANCELLED) {
+                        session.accept(&r);
+                    }
                     self.discarded += 1;
                     let replaced = self.requests.contains_key(&slot);
                     self.decided(|| {
@@ -3154,7 +3183,7 @@ impl Renderer {
         if let Some(b) = self.stage_budget_override {
             return b;
         }
-        lightcraft_engine::memory::budget() / STAGE_BUDGET_SHARE
+        lightcraft_engine::memory::stage_share(lightcraft_engine::memory::budget())
     }
 
     /// Clear stage caches, least useful first, until what they hold fits [`Self::stage_budget`].

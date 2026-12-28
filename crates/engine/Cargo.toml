@@ -30,7 +30,6 @@ lightcraft-catalog = { workspace = true }
 lightcraft-cameras = { workspace = true }
 web-time = { workspace = true }
 lightcraft-preview = { workspace = true }
-lightcraft-codecs = { workspace = true }
 lightcraft-raw = { workspace = true }
 lightcraft-denoise-core = { workspace = true }
 lightcraft-denoise = { workspace = true, optional = true }
@@ -56,12 +55,22 @@ lightcraft-segment = { workspace = true, optional = true }
 # capture-time parsing for face recognition; HTTP dates of map tiles (map/http_date.rs)
 chrono = { workspace = true }
 
-# model downloads run natively only (the web build fetches no models)
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+[target.'cfg(not(target_os = "android"))'.dependencies]
+lightcraft-codecs = { workspace = true }
+
+[target.'cfg(target_os = "android")'.dependencies]
+# v1 Android sem JPEG XL/AVIF/PSD (decisao 2026-12-27): so parallel.
+lightcraft-codecs = { workspace = true, default-features = false, features = ["parallel"] }
+
+# model downloads run natively only (the web build fetches no models);
+# Immich/controle/fetch tambem fora da v1 Android (decisao 2026-12-27).
+[target.'cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))'.dependencies]
 # The agent settings (Settings › AI Agents) the app and `lightcraft-cli mcp` share.
 craft-control = { workspace = true }
 lightcraft-fetch = { workspace = true }
 lightcraft-immich = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 jiff = { workspace = true }
 # free space of the drive holding the preview cache (the low-disk alert; pure Rust: rustix / windows-sys)
 fs4 = { workspace = true }

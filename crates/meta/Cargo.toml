@@ -12,11 +12,14 @@ workspace = true
 craft-raw = { workspace = true }
 craft-tiff = { workspace = true }
 craft-metadata = { workspace = true }
-craft-psd = { workspace = true }
 craft-heif = { workspace = true, features = ["metadata"] }
 lightcraft-geom = { workspace = true }
 serde = { workspace = true }
 chrono = { workspace = true }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+# PSD fora da v1 Android (decisao 2026-12-27); desktop/web mantem.
+craft-psd = { workspace = true }
 
 [dev-dependencies]
 # Lossless synthetic HEIC files: the HEIF item reader is proved against a real container writer.

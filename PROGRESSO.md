@@ -1,0 +1,247 @@
+# LightCraft Android — progresso de produção
+
+Início: 2026-12-27 17:21 -03 (Anthony: "COMECE A PRODUÇÃOOO", otimizado para
+celular pequeno/grande e tablet, retrato e paisagem). Sem push, sem publicar,
+sem gastar dinheiro, sem criar conta. Relatório base: `RELATORIO-LIGHTCRAFT-ANDROID.md`.
+Código: `lightcraft/` (clone raso, commit `d7516bd`).
+
+## Plano em 10 partes
+
+1. ✅ Toolchain local (rustup+target Android, JDK, SDK/NDK, Gradle) em `~/workspace/toolchains/`
+2. ✅ Spike: `cargo check` crates L0–L5/engine/ui p/ `aarch64-linux-android`, corrigir `cfg` vazados
+3. ✅ Host Android Rust (cdylib + android-activity/winit/egui) abrindo janela
+4. ✅ Esqueleto Gradle/manifest/Activity (ciclo de vida, rotação, voltar, safe areas)
+5. ✅ Shell adaptativa: breakpoints 6 casos + testes
+6. ✅ Orçamento de memória mobile + testes
+7. ✅ Biblioteca copy-in no sandbox (import galeria/share, export MediaStore/share)
+8. ⬜ UX mobile completa (grade/foto/ajustes, gestos, antes/depois, crop/máscaras toque)
+9. ✅ Performance/formatos (GPU/CPU medido, HEIC, Ultra HDR, DNG celular, cache, background)
+10. ⬜ Release (identidade própria, assinatura com backup, AAB arm64, 16 KB, data-safety)
+
+## Registro
+
+- 2026-12-27: frentes paralelas abertas — shell adaptativa (`mobile_layout.rs`)
+  e memória mobile (`mobile_memory.rs`) como módulos puros testáveis;
+  instalação de toolchain rodando em `logs/toolchains.log`.
+  Ambiente: 4 cores, RAM 7,8 GiB (apertada — builds com poucos jobs), disco 119 G livres.
+- Requisito pt-BR por padrão (2026-12-27 17:30): host chama
+  `set_default_language(Locale::PtBr)` antes do estado da UI; instalação
+  limpa abre em pt-BR, escolha do usuário persiste. Prova parcial:
+  `apps/lightcraft-android/src/locale.rs`, 3 testes passando via rustc.
+  Strings do host em pt-BR e `values-pt-rBR` no esqueleto Android.
+- GitHub (2026-12-27 17:38): token da API personalizada provado lendo
+  `/user` (Ferreira16of) e `kids-channel`; `lightcraft-android` ainda não
+  existe. Criação/push segurados até a escolha da marca própria (17:39),
+  que cobre nome do app/repo, ícone, applicationId e splash. Preparado:
+  remote `upstream` = storytold/lightcraft, README-ANDROID.md em pt-BR,
+  relatório/progresso copiados pro repo, .gitignore sem toolchain/target/
+  build/keystore/segredo/modelo, `ferramentas/publicar_github.py` adaptado.
+- Toolchain: rustc/cargo 1.101.0 + target aarch64-linux-android, JDK Temurin
+  17.0.21, Gradle 8.14.3, platform-tools/adb, platform android-35 e
+  build-tools 35.0.0 instalados em ~/workspace/toolchains. sdkmanager falhou
+  no proxy (Java não parseia o userinfo); SDK instalado por zips oficiais
+  via curl. NDK r27c baixando (retomável). /tmp tem só 512M: downloads vão
+  pra ~/workspace/toolchains/downloads.
+- Shell adaptativa: `mobile_layout.rs` integrado ao ui-egui, 17 testes
+  passando via rustc (6 casos + rotação + invariantes).
+- Memória mobile: `mobile_memory.rs` integrado ao engine, 15 testes
+  passando via rustc (parcelas somam o total; 4GB fica bem abaixo de 1,5GiB).
+- Marca Lightforge (2026-12-27 17:41): app Lightforge, applicationId
+  br.ferreira.lightforge, ícone oficial bigorna preta com brilho laranja
+  (arquivo do Anthony, sem redesenhar) gerando adaptive icon/mipmaps/splash,
+  paleta preto #050507 + laranja forja #FF6A00/#FFB300. Ícone em
+  marca/lightforge-icone-1024.png no repo.
+- GitHub: repo público criado https://github.com/Ferreira16of/lightforge e
+  primeiro push confirmado lendo de volta: main
+  e132debb4828c6a1ec91ec0b62df8f29c7c07bd1, 1998 arquivos (fork completo +
+  relatório/progresso/docs). Push por checkpoint daqui em diante.
+- Spike de compilação: cargo check aarch64-linux-android PASSOU para
+  L0–L3 (geom/color/raster/raw/codecs/meta/develop/pipeline/catalog/gpu/
+  preview), engine e ui-egui sem nenhum erro de cfg vazado; host só teve
+  3 erros próprios (eframe 0.37 usa App::ui, não update), corrigidos e
+  check do host passou. Fork eframe/winit aceita android_app nativo.
+  Toolchain completa provada: rustc 1.101.0, JDK 17.0.21, Gradle 8.14.3,
+  SDK platform 35/build-tools 35.0.0, NDK 27.2.12479018 (clang 18).
+- cdylib debug compilado e linkado: liblightcraft_android.so 232 MB
+  (debug sem strip; release com perfil android e outra historia).
+- APK debug montado e assinado (233 MB, br.ferreira.lightforge,
+  label Lightforge/pt-BR, icone adaptive): aapt2+zipalign+apksigner
+  manuais, assinatura verificada. Gradle assembleDebug bloqueado nesta
+  VM: o daemon sobe mas o cliente nao recebe resposta (socket local);
+  rota manual prova o empacotamento, Gradle fica pra maquina normal.
+- Pendencias honestas: janela/Vulkan em aparelho real, integracao visual
+  da shell no ui-egui, biblioteca copy-in, gate de craft-update/Immich/
+  MCP fora do Android, perfil release e tamanho real do APK.
+- Decisão Anthony 2026-12-27 19:28 -03: "Faz tudo só tira o modo guiado".
+  SEM Modo Guiado/missões (veto explícito). Fora da v1 Android por
+  feature-gate (sem apagar upstream): SAM 3, reconhecimento facial pesado,
+  Immich, MCP/CLI/servidor de controle, fontes pesadas 17 idiomas (pt-BR
+  primeiro), export PSD/JPEG XL, mapa, impressão completa, pasta vigiada,
+  importar por caminho como caminho principal, updater próprio, página MCP
+  no onboarding. Hover/clique direito/atalho nunca como caminho principal.
+  Adicionar por prioridade: 1) presets por problema pt-BR + explicação +
+  "o que isso faz?"/glossário; 2) antes/depois com dedo, culling swipe com
+  desfazer, export Instagram/Stories/WhatsApp; 3) compartilhar seguro sem
+  GPS/série, fila de export retomável, backup biblioteca arquivo único;
+  4) módulo Fotolivro e sync PC sem nuvem obrigatória; 5) câmera manual DNG
+  e máscara IA leve. Marca d'água embutida no preset; atalho compartilhar
+  da galeria pro Lightforge.
+- Frente memória ligada 2026-12-27 20:20 -03: host lê ActivityManager via
+  JNI (memory class/large/lowRam/totalMem; sem largeHeap manda a classe
+  normal), engine usa orcamento_mobile no Android (desconhecido 192MiB,
+  nunca 1,5GiB), parcelas somam o envelope (fraco ~358MiB, médio ~537MiB,
+  forte teto 1280MiB), override manual vence. Testes rustc 17/17 + 4/4;
+  6 testes engine escritos não executados e cargo check aarch64 NÃO
+  concluído por contenção de lock entre frentes — pendente fila andar.
+  Nada provado em aparelho real. preview_max_px por classe não ligado.
+- Biblioteca copy-in 2026-12-27 ~20:43 -03: núcleo entregue (biblioteca.rs,
+  ponte_android.rs, fila_backup.rs, Java/manifest share+picker), 24/24
+  testes host + javac + aapt2; ponte JNI sem prova de compilação Android
+  porque cargo check aarch64 falhou antes no ui-egui (8 erros:
+  mobile_shell.rs Painter/&Painter, panels/presets.rs borrow last.id) —
+  frentes shell/presets acionadas pra corrigir e rerodar. Picker/share/
+  MediaStore não provados em aparelho real.
+- Anthony 2026-12-27 20:51 -03: mais frentes de revisão em paralelo
+  (visual/UX, código/JNI, conteúdo pt-BR, performance/tamanho, qualidade/
+  release), só relatório. Barra: nada pronto sem verificação real.
+  Missão produção: corrigir 8 erros ui-egui, recompilar, fechar
+  biblioteca/memória/release medido/prints, push por checkpoint.
+- Revisão performance 2026-12-27 20:52 -03: P0 corte desktop NÃO existia
+  no grafo (jxl/avif/psd/heif/agents/control/pdf compilando). Gates
+  mandados pra frente release antes de medir APK: cfg android em
+  ui-egui/engine, codecs só parallel, psd/faces/geocode/pdf/slideshow/
+  cameras optional fora v1, fonte CJK fora. P1 preview_max_px por classe
+  + cache disco por espaço livre, P2 threads por classe + cancelamento
+  cooperativo/coalescência: frente nova aberta. Tamanho só com .so
+  stripado medido + 5 maiores itens.
+- Portão qualidade 2026-12-27 20:52 -03: topo corrigido (6 fechadas);
+  prints 6 casos obrigatórios; NOTICE/LICENSE/OFL fora do APK -> corrigir;
+  ArtCraft ainda na interface (Ajuda/About/agentes/updater) -> Lightforge;
+  sem chave release ainda (gerar com backup fora repo na decisão de canal,
+  versionCode monotônico); verificar 16KB no .so/APK; gate único de testes
+  antes de fechar parte; varredura pt-BR erros import/share/export.
+- CORREÇÃO Anthony 2026-12-27 20:53 -03: front o mais próximo possível
+  do LightCraft original (painéis, ordem, controles, nomes, visual), só
+  responsivo/adaptativo. Nada de shell redesenhada do zero, tela demo,
+  foto procedural, histograma falso ou ferramenta enfeite. Shell mobile =
+  rearranjo responsivo da UI original; mobile_shell.rs reavaliado
+  (só layout/toque/safe-area). Revisão visual: safe area real, antes/
+  depois sempre visível, aviso com Entendi, slider snap/toque longo,
+  fontScale, export visível paisagem, histograma real ou fora, alças
+  crop/máscara ≥48dp, véu grade, folha metade sem matar foto no pequeno.
+- Frente licenças/marca 2026-12-27 20:53 -03 BLOQUEADA por aviso de
+  segurança do sistema (repo pode executar código em hooks/filtros):
+  nenhuma edição. Mapa confirmado por leitura: sem assets/ no APK
+  (NOTICE/LICENSE/OFL fora), ArtCraft em links.rs/dialogs.rs About,
+  versionCode sem regra registrada, README packaging dessincronizado.
+  Destrava com autorização explícita do Anthony pra editar/compilar/
+  testar o repo apesar do aviso.
+- Revisões 2026-12-27 20:53 -03: conteúdo pt-BR aprovado (12 presets
+  problema, 53 pt-BR, glossário 25) + melhorias (explicação antes de
+  aplicar, botão ? 48dp, +6 presets, glossário 2a leva, frase wb.temp).
+  Biblioteca/JNI P0: compartilhar seguro falha aberta, fila sem trava,
+  temporários colidem, backup RAM/sem limites, sucesso falso, import
+  silencia falha parcial -> frente de endurecimento aberta. Frente
+  licenças/marca bloqueada aguardando autorização explícita do Anthony.
+- Endurecimento biblioteca/JNI fechado 2026-12-27 21:06 -03: compartilhar
+  seguro fail-closed com re-encode e testes hostis, fila com trava única,
+  temporários únicos, backup streaming com limites/staging, sem sucesso
+  falso, import boas+falhas, P1 completo. Testes host 32/32, javac ok.
+  Check aarch64 da ponte NÃO rodou (fila de builds) — próximo passo.
+  RAW/HEIC/AVIF sem decode na rota recusam acionável (fail-closed).
+- Autorização Anthony 2026-12-27 21:35 -03: "Autorizo editar e compilar
+  o repo". Frente licenças/marca destravada e reaberta: NOTICE/LICENSE/
+  OFL no APK, ArtCraft fora da interface, versionCode monotônico,
+  README packaging sincronizado.
+- Anthony 2026-12-27 21:36 -03: autonomia total overnight no escopo
+  aprovado ("qro acordar com isso ai pronto, tudo certo"). Meta: APK
+  instalável utilizável + relatório honesto do que só aparelho prova.
+  Sem inventar pronto; bloqueio exato registrado e segue nas outras
+  frentes. Sem Modo Guiado, sem segredo, sem chave release sem backup.
+- Licenças/marca fechada em código 2026-12-27 21:49 -03: tarefa Gradle
+  copiarLicencas gera assets/licenses das fontes canônicas (falha alto
+  se sumir), Sobre Android pt-BR com crédito, ArtCraft fora da interface
+  Android via cfg (links/menu/topbar/About/agentes/updater), versionCode
+  monotônico registrado (atual 1, próximo entregue 2), README packaging
+  sincronizado, pt-BR erros varrido. NÃO provado: Gradle daemon morre na
+  VM (até projeto vazio) e cargo check travou no lock — falta rodar
+  copiarLicencas + check host/Android quando fila aliviar.
+- Export social/fotolivro/sync fechado 2026-12-27 22:37 -03: cargo check
+  engine passou, 12/12 testes. Export Instagram/Stories/WhatsApp/
+  revelação/A4 share-safe (corrigido GPS herdado do desktop). Fotolivro
+  protótipo geometria/sangria/lombada/prova PDF (não é arquivo gráfica:
+  sem TrimBox/CMYK/UI). Sync PC degrau 1 protótipo lease um-escritor +
+  manifesto por conteúdo. Câmera DNG viável frente própria; máscara IA
+  leve só com licença/runtime/medição. Doc em docs/lightforge-export-
+  fotolivro-sync-camera.md.
+- Performance P1/P2 fechada 2026-12-27 23:20 -03: preview por classe
+  1600/2048/2560, caches disco teto por espaço livre/classe (piso 2GiB
+  fora no mobile, denoise no teto), threads por classe 1/1-2/2-4/3
+  incl rayon, cancelamento cooperativo + coalescência. Testes 34/34
+  (6 memory + novos), mobile_memory 18/18. Bloqueio: check ui-egui sem
+  verde (7 erros mobile_shell.rs de outra frente + fila lock 41min).
+  Develop não preemptível; nada provado em aparelho.
+- Presets/glossário fechado 2026-12-28 00:55 -03: 18 presets por
+  problema pt-BR com explicação antes de aplicar (segurar fixa, soltar
+  não aplica), Amount 0-200% testado, glossário 38 controles botão ?
+  48dp, frase wb.temp corrigida, marca d'água via preset de exportação,
+  borrow presets.rs corrigido. Teste engine 1/1; ui-egui segue com 7
+  erros mobile_shell.rs (outra frente); testes glossário sem prova de
+  execução (OOM/swap na VM). Sem prova visual ainda.
+- Shell UI original responsiva fechada 2026-12-28 01:46 -03: demo
+  descartada, adaptador fino sobre ui-egui original, docking folha
+  inferior/lateral, barra inferior rotulada, safe area/fontScale reais,
+  antes/depois visível, aviso Entendi, histograma real. Checks: ui-egui
+  exemplo, aarch64 ui+host, lib+tests typecheck PASSARAM. 6 prints em
+  prints-rodada2/ conferidos e corrigidos. Faltas: toque/Vulkan/aparelho,
+  testes unitários OOM, culling swipe, alças crop/máscara, catálogo
+  copy-in ainda não alimenta a grade.
+- Release medido 2026-12-28 02:36 -03: APK release assinado debug
+  69,94MB (.so stripada 69,52MB), meta 35-60 estourou 9,94MB no
+  empacotamento stored; comprimido/AAB ~28MB download. 16KB verificado
+  readelf+zipalign, assinatura v2/v3. Gates P0: grafo 789->623, fora
+  Immich/update/control/fetch/PSD/JXL/AVIF/SAM/MCP/CLI, só pt-BR.
+  Dentro ainda: jxl-oxide via craft externo, faces/geocode/pdf/
+  slideshow/cameras (frente própria), heif metadados mantido.
+  APK: packaging/android/app/build/manual-release/
+  lightforge-release-debugsigned.apk (não testado em aparelho).
+- Fechamento overnight rodada 2: 10 frentes entregues. Partes: 7
+  biblioteca ✅ (catálogo ainda não alimenta grade), 8 UX parcial
+  (prints ok, culling swipe falta), 9 performance ✅, 10 release
+  parcial (APK medido, sem chave release/canal). 8/10 = 80%.
+- Rodada 3 frente tamanho fechada 2026-12-28 02:50 -03: APK release
+  debug-signed 69,94MB -> 28,61MB (meta 35-60 fechada com folga) só
+  empacotamento deflated da .so (28,14MB comprimida de 69,52MB crua),
+  extractNativeLibs=true, script reproduzível montar-apk-manual.sh com
+  dex+licenças (APK manual antigo não tinha), 16KB e assinatura v2/v3
+  verificados. Unwind mantido (ganho pequeno, risco crash). Gates
+  faces/pdf/slideshow/geocode/cameras NÃO feitos: desnecessários pra
+  meta e entrelaçados; jxl-oxide externo inviável sem fork. Preço:
+  disco instalado maior. Instalação só aparelho prova.
+- Rodada 3 frente câmera/máscara fechada em código 2026-12-28 03:31 -03:
+  câmera manual Camera2 (ISO/tempo/foco/branco nas faixas reais do
+  aparelho, RAW/DNG via DngCreator quando suporta, fallback JPEG dito
+  antes em pt-BR, permissão só ao abrir, foto entra na copy-in) e
+  máscara leve heurística sem modelo/download (céu por conexão com
+  topo, assunto por fundo da borda+componentes, borda guiada). Testes:
+  pipeline 6/6, camera.rs 7/7, check aarch64 host ok, javac/aapt2 ok.
+  NÃO provado: captura/HAL/cor DNG/permissão em aparelho real,
+  qualidade máscara em foto real.
+- Rodada 3 frente testes fechada 2026-12-28 03:55 -03: glossário 2/2
+  executado, subset ui-egui 186/188, 2 falhas wb.temp corrigidas
+  (snap 1,5% do curso do slider, não da faixa Kelvin), rerun 21/21.
+  Receita VM: CARGO_PROFILE_TEST_OPT_LEVEL=0 + jobs=1 + flock (opt1
+  OOM 5,5GB). Sem prova: botão ? 48dp só leitura, suíte inteira
+  4999 não rodou (188 relevantes), toque/aparelho.
+- Rodada 3 frente culling/catálogo fechada 2026-12-28 04:37 -03:
+  catálogo copy-in alimenta grade/editor originais (biblioteca em
+  biblioteca/catalogo/, import add sem 2a cópia, reconciliação na
+  abertura, falha pt-BR nomeada, Importar abre photo picker) e
+  culling swipe sobre Detail original (direita escolhe/esquerda
+  rejeita, barra Rejeitar/Desfazer/Escolher 56dp, desfazer exato).
+  Testes: android lib 21/21, culling 3/3, check aarch64 EXIT=0,
+  3 prints prints-rodada3/ conferidos. Nada provado em aparelho:
+  swipe/picker/Vulkan/rotação/performance biblioteca grande.
+- Fechamento rodada 3: 4/4 frentes. APK 28,61MB, câmera DNG+máscara
+  leve em código, testes glossário executados, culling+catálogo.
+  Restam aparelho real, chave release/canal (Anthony), gates produto.

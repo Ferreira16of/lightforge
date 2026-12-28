@@ -19,30 +19,31 @@
 //! sozinha ocupa ~288 MiB só no plano float: em aparelho fraco, render full é um de cada
 //! vez, e o orçamento precisa dizer isso em vez de fingir que cabem vários.
 //!
-//! ## Integração futura (NÃO feita ainda — este arquivo não está ligado ao crate)
+//! ## Integração (feita na rodada 2 da frente de memória)
 //!
-//! 1. Declarar o módulo (`pub mod mobile_memory;` em `memory.rs` ou no `lib.rs` do engine).
-//! 2. Em `memory.rs::default_budget`/`budget_for`: no caminho Android (hoje o `None` de
-//!    `total_ram()` vira 1,5 GiB), chamar
-//!    `orcamento_mobile(ram_total, limite_por_app, low_ram).total_bytes`. Os três valores
-//!    vêm da shell Android (ActivityManager: `MemoryInfo.totalMem`, `getMemoryClass()` /
-//!    `getLargeMemoryClass()`, `isLowRamDevice()`), passados como números — o engine não
-//!    chama JNI. `LIGHTCRAFT_MEMORY_MB` continua vencendo como override manual.
-//! 3. Em `memory.rs::apply`: trocar os quocientes fixos pelas parcelas —
-//!    `work_gate` recebe `decodes` (hoje `b / 4`), `lightcraft_gpu::set_pool_limit` recebe
-//!    `pool_gpu` (hoje `b / 8`) e o `export_gate` recebe o envelope utilizável
-//!    (`total_bytes - reserva_sistema`, hoje `2 * b` via `export_share`).
-//! 4. Em `memory.rs::cache_share` e `Session::set_memory_budget`: a parcela
-//!    `caches_engine` no lugar de `budget / 2`.
-//! 5. Na UI (`crates/ui-egui/src/render.rs`, `STAGE_BUDGET_SHARE`/`THUMB_BUDGET_SHARE` = 4):
-//!    usar `stage_caches`/`texturas_grade` do orçamento vigente em vez de `budget() / 4`
-//!    cada um. Isso pede expor o `Orcamento` atual, não só o total.
-//! 6. `memory.rs::neighbour_share`/`neighbour_room`: recalibrar sobre a parcela `decodes`
-//!    (hoje 3/8 e 3/16 do orçamento total, pensados para o teto de 1,5 GiB do desktop).
-//! 7. `crates/engine/src/media/source.rs` (`SourceLevel::Preview` = 2560 px): usar
-//!    `preview_max_px` da classe no mobile (1600 no fraco), mantendo 2560 no desktop/forte.
-//!
-//! Nada disso foi feito nesta frente: nenhum outro arquivo foi tocado.
+//! 1. O módulo é declarado no `lib.rs` do engine (`pub mod mobile_memory;`).
+//! 2. O host Android lê o aparelho via JNI (`ActivityManager`: `MemoryInfo.totalMem`,
+//!    `getMemoryClass()`/`getLargeMemoryClass()`, `isLowRamDevice()`) e passa os números
+//!    para `memory::set_mobile_memory_profile`, que chama [`orcamento_mobile`] e guarda o
+//!    [`Orcamento`] vigente — o engine não chama JNI. Sem leitura (JNI falhou ou host não
+//!    registrou), o caminho Android de `memory::default_budget` usa
+//!    `orcamento_mobile(None, None, false)`: nunca mais o teto fixo de 1,5 GiB.
+//!    `LIGHTCRAFT_MEMORY_MB` e `memory::set_budget` (override manual) continuam vencendo
+//!    o total; as parcelas são reescaladas para o total manual ([`Orcamento::com_total`]).
+//! 3. Parcelas ligadas em `memory.rs`: `cache_share` = `caches_engine`, limite do
+//!    `work_gate` = `decodes`, pool de GPU = `pool_gpu`, `export_gate` = envelope
+//!    utilizável (`total - reserva`, não mais 2× o orçamento) e o teto de vizinhos
+//!    (`neighbour_share`) limitado à parcela de `decodes`.
+//! 4. Na UI (`crates/ui-egui/src/render.rs`): stage caches e texturas da grade usam
+//!    `memory::stage_share`/`memory::thumb_share` (parcelas `stage_caches`/
+//!    `texturas_grade` no mobile; o quarto de sempre no desktop).
+//! 5. `preview_max_px` por classe ligado em `memory::preview_max_px`, que
+//!    `SourceLevel::Preview::max_edge` consulta (1600/2048/2560; desktop 2560).
+//!    A escolha de nível (`SourceLevel::for_size`) continua no limiar de 2560:
+//!    encolher o decode não pode empurrar loupe/export social para o Full.
+//! 6. Threads por classe ([`ClasseAparelho::render_threads`]/
+//!    [`ClasseAparelho::export_threads`]) e teto de cache em disco por espaço
+//!    livre ([`teto_cache_disco_sugerido`]) ligados em `memory.rs` e nos pools.
 
 /// 1 MiB em bytes.
 pub const MIB: u64 = 1 << 20;
@@ -116,6 +117,27 @@ impl ClasseAparelho {
         }
     }
 
+    /// Threads de render (workers da UI, pool rayon global e pools de preview/
+    /// import/faces) por classe: fraco 1, médio 2, forte 4. É teto, não meta:
+    /// aparelho com menos núcleos usa menos.
+    pub fn render_threads(self) -> usize {
+        match self {
+            ClasseAparelho::Fraco => 1,
+            ClasseAparelho::Medio => 2,
+            ClasseAparelho::Forte => 4,
+        }
+    }
+
+    /// Fotos exportando em paralelo por classe: fraco 1, médio 2, forte 3
+    /// (um a menos que render no forte: export segura decode+render+encode).
+    pub fn export_threads(self) -> usize {
+        match self {
+            ClasseAparelho::Fraco => 1,
+            ClasseAparelho::Medio => 2,
+            ClasseAparelho::Forte => 3,
+        }
+    }
+
     /// Teto de renders full simultâneos por política (calor/bateria além de memória):
     /// mesmo que fotos pequenas coubessem, o fraco renderiza um de cada vez.
     fn max_renders_politica(self) -> u32 {
@@ -157,9 +179,9 @@ pub struct Orcamento {
     pub decodes: u64,
     /// Pool de buffers reciclados do renderer GPU. Substitui `budget / 8` em `apply`.
     pub pool_gpu: u64,
-    /// Stage caches por view da UI (hoje `budget / 4` via `STAGE_BUDGET_SHARE`).
+    /// Stage caches por view da UI (no desktop, `budget / 4`; aqui, parcela própria).
     pub stage_caches: u64,
-    /// Texturas das miniaturas da grade (hoje `budget / 4` via `THUMB_BUDGET_SHARE`).
+    /// Texturas das miniaturas da grade (no desktop, `budget / 4`; aqui, parcela própria).
     pub texturas_grade: u64,
     /// Folga intocável: UI, catálogo, fragmentação, driver. Nenhum cache pode gastar
     /// esta parcela; ela existe para a soma das outras não encostar no limite do app.
@@ -184,6 +206,15 @@ impl Orcamento {
     /// É o substituto do `2 * budget` do `export_gate` atual.
     pub fn utilizavel_bytes(&self) -> u64 {
         self.total_bytes.saturating_sub(self.reserva_sistema)
+    }
+
+    /// O mesmo orçamento reescalado para outro envelope total, mantendo classe e
+    /// proporções das parcelas (soma continua == total). É o caminho do override
+    /// manual (`LIGHTCRAFT_MEMORY_MB`/`set_budget`): o total manual vence o do
+    /// aparelho, mas as parcelas continuam cabendo nele em vez de voltarem aos
+    /// quocientes do desktop, que somam 137,5%.
+    pub fn com_total(&self, total_bytes: u64) -> Orcamento {
+        dividir(total_bytes, self.classe)
     }
 
     /// Quantos renders em resolução cheia podem rodar ao mesmo tempo para fotos de
@@ -326,10 +357,14 @@ pub fn orcamento_mobile(
         total = total.min(r / 4);
     }
 
-    // Parcelas proporcionais ao envelope; a reserva fica com o resto (inclui o
-    // arredondamento), o que garante soma == total, nunca acima. Comparado ao desktop
-    // (caches 1/2 + decodes 1/4 + GPU 1/8 + stage 1/4 + grade 1/4 = 137,5%), aqui
-    // stage/grade encolhem e a reserva aparece como parcela explícita.
+    dividir(total, classe)
+}
+
+/// Divide um envelope `total` nas parcelas da classe. Parcelas proporcionais; a reserva
+/// fica com o resto (inclui o arredondamento), o que garante soma == total, nunca acima.
+/// Comparado ao desktop (caches 1/2 + decodes 1/4 + GPU 1/8 + stage 1/4 + grade 1/4 =
+/// 137,5%), aqui stage/grade encolhem e a reserva aparece como parcela explícita.
+fn dividir(total: u64, classe: ClasseAparelho) -> Orcamento {
     let caches_engine = fracao(total, 34, 100);
     let decodes = fracao(total, 20, 100);
     let pool_gpu = fracao(total, 8, 100);
@@ -341,7 +376,6 @@ pub fn orcamento_mobile(
         .saturating_sub(pool_gpu)
         .saturating_sub(stage_caches)
         .saturating_sub(texturas_grade);
-
     Orcamento {
         classe,
         total_bytes: total,
@@ -622,5 +656,45 @@ mod tests {
         assert_eq!(teto_cache_disco_sugerido(Some(512 * GIB), Forte), 2 * GIB);
         // Entrada absurda não estoura.
         assert!(teto_cache_disco_sugerido(Some(u64::MAX), Forte) <= 2 * GIB);
+    }
+
+    #[test]
+    fn com_total_reescala_parcelas_sem_estourar_o_envelope() {
+        // Override manual maior e menor que o do aparelho: classe fica, soma fecha.
+        let base = orcamento_mobile(Some(4 * GIB), Some(512 * MIB), false);
+        for total in [64 * MIB, 192 * MIB, 512 * MIB, GIB] {
+            let o = base.com_total(total);
+            assert_eq!(o.classe, ClasseAparelho::Fraco);
+            assert_eq!(o.total_bytes, total);
+            assert_eq!(o.soma_parcelas(), total, "parcelas somam o envelope manual");
+            assert!(o.utilizavel_bytes() < total, "reserva continua existindo");
+            assert_eq!(o.preview_max_px, base.preview_max_px);
+        }
+        // Reescalar para o próprio total devolve o mesmo orçamento.
+        assert_eq!(base.com_total(base.total_bytes), base);
+    }
+
+    #[test]
+    fn com_total_maior_da_parcelas_maiores() {
+        let base = orcamento_mobile(Some(6 * GIB), Some(768 * MIB), false);
+        let menor = base.com_total(256 * MIB);
+        let maior = base.com_total(768 * MIB);
+        assert!(maior.caches_engine > menor.caches_engine);
+        assert!(maior.decodes > menor.decodes);
+        assert!(maior.pool_gpu > menor.pool_gpu);
+        assert!(maior.stage_caches > menor.stage_caches);
+        assert!(maior.texturas_grade > menor.texturas_grade);
+    }
+    #[test]
+    fn threads_por_classe_render_e_export() {
+        use ClasseAparelho::*;
+        assert_eq!((Fraco.render_threads(), Fraco.export_threads()), (1, 1));
+        assert_eq!((Medio.render_threads(), Medio.export_threads()), (2, 2));
+        assert_eq!((Forte.render_threads(), Forte.export_threads()), (4, 3));
+        // Export nunca passa de render; classe melhor nunca tem menos threads.
+        for classe in [Fraco, Medio, Forte] {
+            assert!(classe.export_threads() <= classe.render_threads());
+            assert!(classe.render_threads() >= 1);
+        }
     }
 }

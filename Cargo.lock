@@ -5866,8 +5866,16 @@ dependencies = [
  "android-activity",
  "eframe",
  "egui",
+ "jni",
+ "libc",
+ "lightcraft-codecs",
+ "lightcraft-engine",
+ "lightcraft-raster",
  "lightcraft-ui-egui",
  "log",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
  "winit",
 ]
 

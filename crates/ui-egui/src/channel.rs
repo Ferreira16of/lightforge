@@ -62,8 +62,17 @@ pub const fn name_for(identity: LaunchIdentity) -> &'static str {
 }
 
 /// The channel's name for OS surfaces (title bar, task switcher, menus).
+/// Android is Lightforge (own brand over the LightCraft base); desktop/web
+/// keep the LightCraft channel names.
 pub fn name() -> &'static str {
-    name_for(identity())
+    #[cfg(target_os = "android")]
+    {
+        "Lightforge"
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        name_for(identity())
+    }
 }
 
 /// The version the app was built as: the Nightly feed version (set by the desktop host) or the

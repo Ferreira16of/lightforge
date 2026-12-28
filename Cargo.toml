@@ -313,7 +313,9 @@ miniz_oxide = { opt-level = 3 }
 inherits = "release"
 debug = false
 lto = "fat"
-codegen-units = 1
+# 4 (nao 1 como web): link fat-LTO com 1 unidade estoura RAM do linker na VM
+# (revisao performance 2026-12-27); custo de tamanho pequeno, medido no APK.
+codegen-units = 4
 strip = true
 panic = "abort"
 opt-level = "s"

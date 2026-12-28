@@ -59,6 +59,11 @@ fn generate() -> Result<String, Box<dyn std::error::Error>> {
         let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default().to_string();
         // `en` is the source language: it has no catalog, its formats are the source themselves.
         let Some(code) = name.strip_suffix("-formats.json").filter(|code| *code != "en") else { continue };
+        // v1 Android pt-BR primeiro: os arms de formato dos outros idiomas
+        // nao entram no APK (fallback ingles via ultimo arm do macro).
+        if env::var("TARGET").is_ok_and(|t| t.contains("android")) && code != "pt-br" {
+            continue;
+        }
         println!("cargo:rerun-if-changed=locales/{name}");
         let variant = variant_for(code)?;
         let mut messages: BTreeMap<String, String> =

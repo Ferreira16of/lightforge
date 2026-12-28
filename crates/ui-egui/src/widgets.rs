@@ -1301,6 +1301,7 @@ mod numeric_entry_tests;
 pub mod progress;
 pub mod rating;
 pub(crate) mod release_settle;
+pub(crate) mod glossario;
 mod slider;
 pub(crate) mod slider_wheel;
 pub use hit_area::{HitArea, HitAreaOutput};

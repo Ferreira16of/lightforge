@@ -224,7 +224,7 @@ impl Drop for Downloads {
 }
 
 /// What went wrong, in words the user can act on.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 fn explain(e: &lightcraft_fetch::DownloadError) -> String {
     use lightcraft_fetch::DownloadError;
     match e {
@@ -237,7 +237,7 @@ fn explain(e: &lightcraft_fetch::DownloadError) -> String {
 }
 
 /// Fetch `spec` from its exact URL into `staging`, check it and leave it there.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 fn fetch(spec: &Download, mirror: &str, staging: &Path, shared: &Shared) -> Result<(), lightcraft_fetch::DownloadError> {
     let file = lightcraft_fetch::FileSpec { name: &spec.file_name, size: Some(spec.size_bytes), sha256: Some(&spec.sha256), max: spec.size_bytes };
     lightcraft_fetch::download_url(&file, mirror, staging, &lightcraft_fetch::Options::default(), &shared.cancel, &mut |p| {
@@ -245,7 +245,7 @@ fn fetch(spec: &Download, mirror: &str, staging: &Path, shared: &Shared) -> Resu
     })
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", target_os = "android"))]
 fn fetch(_: &Download, _: &str, _: &Path, _: &Shared) -> Result<(), String> {
     Err("the web build downloads no models".into())
 }
@@ -257,16 +257,16 @@ fn run(approved: Arc<ApprovedDownload>, mirror: &str, staging: &Path, shared: &S
     let part = staging.join(format!("{}.part", spec.file_name));
     match fetch(spec, mirror, staging, shared) {
         Ok(()) => shared.finish(&target, State::Done { path: target.clone(), approved }),
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
         Err(lightcraft_fetch::DownloadError::Cancelled) => {
             let _ = std::fs::remove_file(&part);
             shared.set(State::Cancelled);
         }
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
         Err(e) => {
             shared.set(State::Failed(explain(&e)));
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(any(target_arch = "wasm32", target_os = "android"))]
         Err(e) => {
             let _ = std::fs::remove_file(&part);
             shared.set(State::Failed(e));
@@ -294,7 +294,7 @@ pub(crate) fn approved_fixture(id: &str, bytes: &[u8]) -> ApprovedDownload {
 // Two stacked cfgs (not `all(test, …)`): clippy only recognises a plain `cfg(test)`
 // module as test code, so the `allow-*-in-tests` settings in clippy.toml apply to its helpers.
 #[cfg(test)]
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 mod tests {
     use super::*;
     use std::io::{BufRead, BufReader, Write};

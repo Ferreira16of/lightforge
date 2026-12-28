@@ -293,6 +293,7 @@ impl crate::Session {
             curve_input: None,
             cache_only,
             source_edge: None,
+            cancel: None,
         })
     }
 
@@ -431,6 +432,7 @@ impl crate::Session {
             curve_input: None,
             cache_only: None,
             source_edge: None,
+            cancel: None,
         })
     }
 
@@ -507,6 +509,7 @@ impl crate::Session {
             curve_input: None,
             cache_only: None,
             source_edge: None,
+            cancel: None,
         })
     }
 

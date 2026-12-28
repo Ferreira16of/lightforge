@@ -58,7 +58,8 @@ pub fn export_parallelism(n: usize) -> usize {
         return 1;
     }
     let cores = std::thread::available_parallelism().map_or(1, |c| c.get());
-    (cores / 4).clamp(1, 4).min(n.max(1))
+    // on a phone the class cap wins (weak 1, medium 2, strong 3 lanes)
+    crate::memory::capped_export_threads((cores / 4).clamp(1, 4)).min(n.max(1))
 }
 
 /// [`run_batch`] with `lanes` whole-photo workers or `lanes` encoders for deep GPU exports.

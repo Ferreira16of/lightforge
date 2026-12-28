@@ -181,7 +181,19 @@ fn generate(render: impl FnOnce(Render) -> lightcraft_raster::Rgb32f + Send) -> 
 /// where this pool's threads can't start.
 fn render_pool() -> Option<&'static rayon::ThreadPool> {
     static POOL: std::sync::OnceLock<Option<rayon::ThreadPool>> = std::sync::OnceLock::new();
-    POOL.get_or_init(|| rayon::ThreadPoolBuilder::new().thread_name(|i| format!("lc-demo-scene-{i}")).build().ok()).as_ref()
+    POOL.get_or_init(|| {
+        let cores = std::env::var("RAYON_NUM_THREADS")
+            .ok()
+            .and_then(|v| v.trim().parse::<usize>().ok())
+            .filter(|n| *n > 0)
+            .unwrap_or_else(|| std::thread::available_parallelism().map_or(2, |n| n.get()));
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(crate::memory::capped_render_threads(cores))
+            .thread_name(|i| format!("lc-demo-scene-{i}"))
+            .build()
+            .ok()
+    })
+    .as_ref()
 }
 
 /// One scene at one size: generated once, then shared.
@@ -278,10 +290,10 @@ impl SceneSlot {
     }
 }
 
-/// Bytes of generated scenes kept for reuse: half the memory budget (768 MB by default; enough
+/// Bytes of generated scenes kept for reuse: the engine caches' share of the memory budget (768 MB by default; enough
 /// for one 24 MP original and the previews around it).
 fn scene_cache_limit() -> usize {
-    crate::memory::budget() / 2
+    crate::memory::cache_share(crate::memory::budget())
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
