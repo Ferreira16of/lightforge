@@ -88,12 +88,23 @@ pub(crate) fn show_in_shell(app: &mut LightcraftApp, ui: &mut egui::Ui, rtl: boo
     show(app, &mut child);
 }
 
+/// Largura de um item da barra inferior para a largura útil dada: no máximo
+/// os 72dp de sempre, mas encolhendo para os seis primeiros itens (Biblioteca
+/// a Máscara) caberem inteiros com um quarto do sétimo (Olhos) espiando na
+/// borda — a espiada é o sinal de que a barra rola. Em 411dp (Galaxy A32)
+/// dá ~66dp por item; abaixo de ~350dp o piso de 56dp mantém o alvo de
+/// toque e a barra simplesmente rola mais. Sem isso, 72dp fixos cortavam
+/// Máscara/Olhos na borda direita do aparelho.
+fn bottom_nav_item_width(available: f32) -> f32 {
+    (available / 6.25).clamp(56.0, 72.0)
+}
+
 /// Barra inferior rotulada do retrato (Lightforge): os MESMOS itens da tira
 /// original, na mesma ordem (Biblioteca à frente, onde a grade mora), com
-/// nome embaixo do ícone e alvo de toque de 72×64dp. Rolável na horizontal
-/// quando não cabe; nenhum item depende de hover, clique direito ou atalho.
-/// Tocar no item já aberto não fecha o painel (a folha continua); a alça da
-/// folha alterna espiada/metade/expandida.
+/// nome embaixo do ícone e alvo de toque de pelo menos 56×64dp (72dp onde
+/// cabe). Rolável na horizontal quando não cabe; nenhum item depende de
+/// hover, clique direito ou atalho. Tocar no item já aberto não fecha o
+/// painel (a folha continua); a alça da folha alterna espiada/metade/expandida.
 pub(crate) fn show_bottom(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     let t = Tokens::get(ui.ctx());
     let plan = crate::mobile_shell::plan_for(ui.ctx());
@@ -126,6 +137,9 @@ pub(crate) fn show_bottom(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         .auto_shrink([false, false])
         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
         .show(&mut child, |ui| {
+            // A largura útil é a da barra (a área rolável mostra ela inteira);
+            // dentro da rolagem, `available_width` seria a do conteúdo todo.
+            let item_w = bottom_nav_item_width(rect.width());
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 for (id, icon, label, panel, right, command) in items {
@@ -135,7 +149,7 @@ pub(crate) fn show_bottom(app: &mut LightcraftApp, ui: &mut egui::Ui) {
                         _ => false,
                     };
                     let enabled = has_photo || selected || matches!(id, "library" | "activity" | "more");
-                    let (item_rect, response) = ui.allocate_exact_size(vec2(72.0, height), egui::Sense::click());
+                    let (item_rect, response) = ui.allocate_exact_size(vec2(item_w, height), egui::Sense::click());
                     crate::widgets::register_response(format!("bottomnav:{id}"), item_rect, &response);
                     response.widget_info(|| {
                         egui::WidgetInfo::selected(egui::accesskit::Role::Button, enabled, selected, crate::i18n::tr(label))
@@ -159,13 +173,29 @@ pub(crate) fn show_bottom(app: &mut LightcraftApp, ui: &mut egui::Ui) {
                         vec2(24.0, 24.0),
                     );
                     crate::icons::paint(ui.painter(), icon_rect, icon, ink);
-                    ui.painter().text(
-                        egui::pos2(item_rect.center().x, item_rect.bottom() - 13.0),
-                        egui::Align2::CENTER_CENTER,
-                        crate::i18n::tr(label),
-                        egui::FontId::proportional(11.0),
-                        ink,
-                    );
+                    // O rótulo cabe no item: a fonte encolhe de 11 até 9 antes de
+                    // qualquer corte (Predefinições em 411dp), e só então reticências —
+                    // texto pintado além do item invadia o vizinho e a borda da tela.
+                    let label = crate::i18n::tr(label);
+                    let room = (item_w - 6.0).max(1.0);
+                    let mut font_size = 11.0;
+                    let mut galley = ui.painter().layout_no_wrap(label.to_string(), egui::FontId::proportional(font_size), ink);
+                    while galley.size().x > room && font_size > 9.0 {
+                        font_size -= 0.5;
+                        galley = ui.painter().layout_no_wrap(label.to_string(), egui::FontId::proportional(font_size), ink);
+                    }
+                    if galley.size().x > room {
+                        let mut cut: String = label.chars().collect();
+                        while cut.chars().count() > 1 {
+                            cut.pop();
+                            galley = ui.painter().layout_no_wrap(format!("{cut}…"), egui::FontId::proportional(font_size), ink);
+                            if galley.size().x <= room {
+                                break;
+                            }
+                        }
+                    }
+                    let label_pos = egui::pos2(item_rect.center().x, item_rect.bottom() - 13.0) - galley.size() / 2.0;
+                    ui.painter().galley(label_pos, galley, ink);
                     if enabled && response.clicked() {
                         if id == "more" {
                             app.ui.dialog = Some(crate::state::Dialog::About);
@@ -403,6 +433,32 @@ mod tests {
     use super::*;
     use crate::Services;
     use crate::headless::HeadlessView;
+
+    /// Em 411dp (Galaxy A32) os seis primeiros itens da barra inferior cabem
+    /// inteiros e o sétimo espia na borda, sinalizando a rolagem; com 72dp
+    /// fixos, Máscara e Olhos ficavam cortados fora da tela.
+    #[test]
+    fn bottom_nav_fits_six_items_with_a_peek_at_411dp() {
+        let item = bottom_nav_item_width(411.0);
+        assert!(6.0 * item <= 411.0, "seis itens cabem: {item}");
+        assert!(6.0 * item < 411.0 && 7.0 * item > 411.0, "o sétimo espia: {item}");
+        assert_eq!(bottom_nav_item_width(1024.0), 72.0, "onde cabe, o item é o de sempre");
+        assert_eq!(bottom_nav_item_width(320.0), 56.0, "o piso mantém o alvo de toque");
+
+        let mut app = LightcraftApp::new(lightcraft_engine::Session::new(), Services::default());
+        let mut view = HeadlessView::new();
+        let mut widgets = vec![];
+        for frame in 0..3 {
+            let raw = HeadlessView::raw_input(vec2(411.0, 800.0), 1.0, frame as f64 / 60.0, vec![]);
+            view.run(raw, |ui| show_bottom(&mut app, ui));
+            widgets = crate::widgets::take_registry(&view.ctx);
+        }
+        let rect = |id: &str| widgets.iter().find(|(w, _)| w == id).unwrap_or_else(|| panic!("{id} not registered")).1;
+        let masking = rect("bottomnav:masking");
+        assert!(masking.left() >= 0.0 && masking.right() <= 411.0, "Máscara inteira na tela: {masking:?}");
+        let redeye = rect("bottomnav:redeye");
+        assert!(redeye.left() < 411.0 && redeye.right() > 411.0, "Olhos espiando na borda: {redeye:?}");
+    }
 
     #[test]
     fn info_ends_as_far_above_the_bottom_as_presets_starts_below_the_top() {

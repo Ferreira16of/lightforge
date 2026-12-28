@@ -473,3 +473,122 @@ mod drop_tests {
         }
     }
 }
+
+/// Toque Android de verdade (Galaxy A32, 2026-12-28): o egui-winit entrega
+/// cada dedo como `Event::Touch` + `PointerMoved`/`PointerButton` emulado
+/// (on_touch), em pontos = pixels físicos / (densidade × zoom). Estes
+/// testes dirigem a UI original no tamanho do aparelho (1080×2400 físicos,
+/// densidade 2,625 ⇒ 411×914 pontos) com o diálogo Bem-vindo aberto e
+/// tocam no centro registrado do botão Próximo — se a página não andar, o
+/// toque morreu dentro do egui (barreira de modal/input), não no Android.
+#[cfg(test)]
+mod toque_android_tests {
+    use crate::headless::Headless;
+    use crate::state::Dialog;
+    use crate::{LightcraftApp, Services};
+    use std::time::Duration;
+
+    fn aparelho_com_bem_vindo() -> Headless {
+        let services = Services { png: None, ..Default::default() };
+        let mut app = LightcraftApp::new(lightcraft_engine::Session::with_demo(), services);
+        app.ui.language = crate::i18n::Locale::PtBr;
+        app.ui.dialog = Some(Dialog::Welcome { page: 0 });
+        // 1080×2400 físicos a 2,625 de densidade (Galaxy A32).
+        let mut h = Headless::new(app, [411.0, 914.0], 2.625);
+        crate::mobile_shell::set_safe_insets(
+            &h.view.ctx,
+            crate::mobile_shell::SafeInsets { top: 24.0, bottom: 16.0, left: 0.0, right: 0.0 },
+        );
+        h.step();
+        h.settle(Duration::from_secs(5));
+        h
+    }
+
+    fn centro_do_proximo(h: &Headless) -> egui::Pos2 {
+        let rect = h
+            .app
+            .widgets
+            .iter()
+            .find(|(id, _)| id == "button:welcomeNext")
+            .map(|(_, rect)| *rect)
+            .unwrap_or_else(|| panic!("botão Próximo não registrado; widgets: {:?}", h.app.widgets.iter().map(|(id, _)| id).collect::<Vec<_>>()));
+        assert!(
+            rect.width() > 40.0 && rect.height() > 20.0,
+            "Próximo com tamanho tocável no aparelho: {rect:?}"
+        );
+        rect.center()
+    }
+
+    fn pagina(h: &Headless) -> Option<usize> {
+        match &h.app.ui.dialog {
+            Some(Dialog::Welcome { page }) => Some(*page),
+            _ => None,
+        }
+    }
+
+    /// A sequência exata do egui-winit `on_touch` para um dedo que desce.
+    fn dedo_desce(pos: egui::Pos2) -> Vec<egui::Event> {
+        vec![
+            egui::Event::Touch {
+                device_id: egui::TouchDeviceId(1),
+                id: egui::TouchId(0),
+                phase: egui::TouchPhase::Start,
+                pos,
+                force: Some(1.0),
+            },
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]
+    }
+
+    /// …e para o mesmo dedo que sobe (Ended: solta o botão e some o ponteiro).
+    fn dedo_sobe(pos: egui::Pos2) -> Vec<egui::Event> {
+        vec![
+            egui::Event::Touch {
+                device_id: egui::TouchDeviceId(1),
+                id: egui::TouchId(0),
+                phase: egui::TouchPhase::End,
+                pos,
+                force: Some(0.0),
+            },
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+            egui::Event::PointerGone,
+        ]
+    }
+
+    #[test]
+    fn toque_no_proximo_avanca_o_bem_vindo_no_tamanho_do_a32() {
+        let mut h = aparelho_com_bem_vindo();
+        assert_eq!(pagina(&h), Some(0));
+        let pos = centro_do_proximo(&h);
+        h.events.extend(dedo_desce(pos));
+        h.step();
+        h.events.extend(dedo_sobe(pos));
+        h.step();
+        h.step();
+        assert_eq!(pagina(&h), Some(1), "toque (down/up em frames separados) no Próximo em {pos:?} tem que avançar a página");
+    }
+
+    #[test]
+    fn toque_rapido_no_mesmo_frame_avanca_o_bem_vindo() {
+        // Aparelho fraco + frame pesado: down e up chegam no MESMO
+        // RawInput. O clique não pode sumir por isso.
+        let mut h = aparelho_com_bem_vindo();
+        let pos = centro_do_proximo(&h);
+        h.events.extend(dedo_desce(pos));
+        h.events.extend(dedo_sobe(pos));
+        h.step();
+        h.step();
+        assert_eq!(pagina(&h), Some(1), "toque rápido (down+up no mesmo frame) no Próximo em {pos:?} tem que avançar a página");
+    }
+}

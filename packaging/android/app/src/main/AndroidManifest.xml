@@ -34,11 +34,14 @@
         android:allowBackup="false"
         android:supportsRtl="true"
         android:extractNativeLibs="true">
-        <!-- extractNativeLibs=true + .so DEFLATED no APK (useLegacyPackaging
-             no Gradle, zip -9 no montar-apk-manual.sh): download ~28 MB em
-             vez de ~70 MB stored, ao preco de extrair o .so na instalacao
-             (mais disco instalado). extractNativeLibs=false/mmap so fecha
-             a meta via AAB; canal ainda nao decidido. -->
+        <!-- extractNativeLibs=false + .so STORED alinhado 16KB no APK
+             (useLegacyPackaging=false no Gradle, zip -0 no
+             montar-apk-manual.sh): o Android faz mmap direto do .so
+             dentro do APK, sem extrair 85 MB na instalacao — foi a
+             extracao do .so deflated que travou o "instalando" no
+             Galaxy A32 (2026-12-28, v1 e v2). Preco: APK maior
+             (~85 MB stored contra ~34 MB deflated); download menor so
+             via AAB/Play, canal ainda nao decidido. -->
         <!-- LightforgeActivity (subclasse fina de NativeActivity, so para
              picker/share/MediaStore): o ciclo de vida (surface nasce/morre, pause/
              resume, rotacao) chega ao Rust via android-activity/winit.

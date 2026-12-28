@@ -2,6 +2,7 @@ package br.ferreira.lightforge;
 
 import android.Manifest;
 import android.app.AlertDialog;
+import android.app.Dialog;
 import android.app.NativeActivity;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
@@ -10,7 +11,9 @@ import android.content.ContentValues;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
+import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.media.MediaScannerConnection;
@@ -22,10 +25,10 @@ import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import android.util.Log;
 import android.view.Gravity;
-import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowManager;
 import android.widget.Button;
-import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.Toast;
 
@@ -55,8 +58,15 @@ import java.util.concurrent.atomic.AtomicReference;
  *
  * Rede de segurança permanente (aparelho real, 2026-12-28: tela preta do
  * egui = importar inacessível): barra Java flutuante "Importar fotos" ao
- * lado de "Câmera manual", sobre a surface nativa, visível mesmo se o egui
- * não desenhar nenhum frame. O toque abre o picker aqui no Java; o
+ * lado de "Câmera manual", visível mesmo se o egui não desenhar nenhum
+ * frame. Ela mora numa JANELA PRÓPRIA não-modal (Dialog NOT_FOCUSABLE +
+ * NOT_TOUCH_MODAL), nunca numa view da hierarquia da Activity: o
+ * NativeActivity toma a surface e a fila de entrada da janela
+ * (takeSurface/takeInputQueue), então view Java adicionada com
+ * addContentView não desenha sobre o egui nem recebe toque — foi o que o
+ * Galaxy A32 mostrou na v4 (barra invisível, só o botão egui aparecia).
+ * Toque fora da barra atravessa para a janela nativa (egui); toque nos
+ * botões é do Java. O toque abre o picker aqui no Java; o
  * resultado vai para a ponte Rust, que copia para a biblioteca copy-in em
  * thread própria (sem depender do frame do egui drenar fila) e devolve o
  * resumo para {@link #mostrarResultadoImportacao(String)} mostrar em
@@ -76,10 +86,11 @@ public class LightforgeActivity extends NativeActivity {
     // Exportação antiga (API <= 28) aguardando a permissão do usuário.
     private String[] exportacaoPendente;
 
-    // Rede de segurança Java (ver doc da classe). A barra vive sobre a
-    // surface do NativeActivity; resultadoPendente segura o diálogo até o
-    // onResume (share com o app fechado chega antes da janela retomar).
-    private View barraSeguranca;
+    // Rede de segurança Java (ver doc da classe). A barra vive numa janela
+    // própria não-modal sobre a surface do NativeActivity;
+    // resultadoPendente segura o diálogo até o onResume (share com o app
+    // fechado chega antes da janela retomar).
+    private Dialog barraSeguranca;
     private Button botaoImportar;
     private boolean seletorAberto;
     private boolean retomada;
@@ -320,18 +331,35 @@ public class LightforgeActivity extends NativeActivity {
 
     /**
      * Barra flutuante permanente sobre a surface nativa, no canto onde o
-     * egui põe "Câmera manual" (inferior direito, acima da barra de abas):
-     * "Importar fotos" à esquerda dela, os dois em Java. Se o egui desenhar,
-     * o botão Java da câmera cobre o dele (mesmo rótulo, mesma ação) e nada
-     * duplica na tela; se o egui ficar preto, os dois continuam tocáveis.
-     * Falha ao montar a barra nunca derruba a Activity.
+     * egui põe os botões dele (inferior direito, acima da barra de abas):
+     * "Importar fotos" à esquerda de "Câmera manual", os dois em Java. Se o
+     * egui desenhar, a barra cobre os botões egui (mesmos rótulos, mesmas
+     * ações) e nada duplica na tela; se o egui ficar preto, os dois
+     * continuam visíveis e tocáveis.
+     *
+     * A barra é uma JANELA PRÓPRIA (Dialog não-modal), não uma view da
+     * Activity: o NativeActivity toma a surface e a entrada da janela
+     * (takeSurface/takeInputQueue), então view em addContentView não
+     * desenha sobre o egui nem recebe toque (Galaxy A32, v4: barra
+     * invisível). NOT_FOCUSABLE: não rouba foco/teclado/Voltar do nativo.
+     * NOT_TOUCH_MODAL: toque fora da barra atravessa para a janela nativa
+     * (o egui recebe o dedo normalmente); só os botões consomem toque.
+     * Falha ao montar/mostrar a barra nunca derruba a Activity — e fica no
+     * log, nunca silenciosa.
      */
     private void instalarBarraSeguranca() {
+        if (barraSeguranca != null) {
+            return;
+        }
         try {
             LinearLayout barra = new LinearLayout(this);
             barra.setOrientation(LinearLayout.HORIZONTAL);
             barra.setGravity(Gravity.CENTER_VERTICAL);
             barra.setPadding(dp(6), dp(6), dp(6), dp(6));
+            // O fundo da barra não consome toque: só os botões. Toque no
+            // respiro entre eles atravessa para o egui (NOT_TOUCH_MODAL).
+            barra.setClickable(false);
+            barra.setFocusable(false);
             GradientDrawable fundo = new GradientDrawable();
             fundo.setColor(0xE617130E); // carvão da marca, quase opaco
             fundo.setCornerRadius(dp(20));
@@ -358,27 +386,59 @@ public class LightforgeActivity extends NativeActivity {
             paramsCamera.leftMargin = dp(8);
             barra.addView(botaoCamera, paramsCamera);
 
-            // 76dp = altura acima da barra de abas do egui (host.rs); mais a
-            // barra de navegação do sistema, lida ao vivo (gestos/botões).
-            FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            params.gravity = Gravity.BOTTOM | Gravity.RIGHT; // mesmo canto do botão egui
-            params.rightMargin = dp(12);
-            params.bottomMargin = dp(76) + alturaBarraNavegacao();
-            barra.setOnApplyWindowInsetsListener((v, insets) -> {
-                ViewGroup.LayoutParams atual = v.getLayoutParams();
-                if (atual instanceof FrameLayout.LayoutParams) {
-                    FrameLayout.LayoutParams fl = (FrameLayout.LayoutParams) atual;
-                    fl.bottomMargin = dp(76) + insets.getSystemWindowInsetBottom();
-                    v.setLayoutParams(fl);
-                }
-                return insets; // não consome: a surface/egui também precisa
-            });
-            addContentView(barra, params);
-            barraSeguranca = barra;
-            barra.bringToFront();
+            Dialog janela = new Dialog(this, android.R.style.Theme_Translucent_NoTitleBar);
+            janela.setContentView(barra);
+            janela.setCancelable(false);
+            Window janelaAndroid = janela.getWindow();
+            if (janelaAndroid != null) {
+                janelaAndroid.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+                janelaAndroid.setDimAmount(0f); // sem véu: o egui continua visível
+                janelaAndroid.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                        | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN);
+                WindowManager.LayoutParams params = janelaAndroid.getAttributes();
+                params.width = ViewGroup.LayoutParams.WRAP_CONTENT;
+                params.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+                // Mesmo canto dos botões egui (host.rs): 12dp da direita,
+                // 76dp acima da barra de abas + barra de navegação.
+                params.gravity = Gravity.BOTTOM | Gravity.RIGHT;
+                params.x = dp(12);
+                params.y = dp(76) + alturaBarraNavegacao();
+                janelaAndroid.setAttributes(params);
+            }
+            barraSeguranca = janela;
+            Log.i("Lightforge", "barra de segurança montada (janela própria não-modal)");
         } catch (RuntimeException e) {
+            barraSeguranca = null;
             Log.e("Lightforge", "barra de segurança não montou", e);
+        }
+    }
+
+    /** Mostra a barra (onResume/onWindowFocusChanged); remontar se preciso. */
+    private void mostrarBarraSeguranca() {
+        instalarBarraSeguranca();
+        if (barraSeguranca == null || barraSeguranca.isShowing()
+                || isFinishing() || isDestroyed()) {
+            return;
+        }
+        try {
+            barraSeguranca.show();
+            Log.i("Lightforge", "barra de segurança visível sobre a surface");
+        } catch (RuntimeException e) {
+            // Janela ainda sem token válido (resume cedo demais): o próximo
+            // onWindowFocusChanged tenta de novo; nunca crash por causa dela.
+            Log.e("Lightforge", "barra de segurança não mostrou agora", e);
+        }
+    }
+
+    /** Esconde a barra ao sair de cena (picker/câmera/fundo não a herdam). */
+    private void esconderBarraSeguranca() {
+        if (barraSeguranca != null && barraSeguranca.isShowing()) {
+            try {
+                barraSeguranca.dismiss();
+            } catch (RuntimeException ignorado) {
+                // Activity morrendo: a janela morre com ela de qualquer jeito.
+            }
         }
     }
 
@@ -503,7 +563,7 @@ public class LightforgeActivity extends NativeActivity {
     @Override
     protected void onCreate(Bundle estado) {
         super.onCreate(estado); // NativeActivity carrega o .so aqui
-        instalarBarraSeguranca(); // sobre a surface: visível mesmo sem egui
+        instalarBarraSeguranca(); // monta a janela; quem mostra é o onResume
         entregarIntent(getIntent());
     }
 
@@ -511,10 +571,7 @@ public class LightforgeActivity extends NativeActivity {
     protected void onResume() {
         super.onResume();
         retomada = true;
-        if (barraSeguranca != null) {
-            barraSeguranca.setVisibility(View.VISIBLE);
-            barraSeguranca.bringToFront();
-        }
+        mostrarBarraSeguranca(); // janela própria: visível mesmo sem egui
         if (resultadoPendente != null) {
             String texto = resultadoPendente;
             resultadoPendente = null;
@@ -525,7 +582,25 @@ public class LightforgeActivity extends NativeActivity {
     @Override
     protected void onPause() {
         retomada = false;
+        esconderBarraSeguranca(); // picker/câmera/fundo não herdam a barra
         super.onPause();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean temFoco) {
+        super.onWindowFocusChanged(temFoco);
+        if (temFoco && retomada) {
+            // Segunda chance se o show() do onResume veio cedo demais para
+            // o token da janela; com foco, a barra tem que estar na tela.
+            mostrarBarraSeguranca();
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        esconderBarraSeguranca();
+        barraSeguranca = null;
+        super.onDestroy();
     }
 
     @Override

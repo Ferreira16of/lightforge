@@ -35,6 +35,12 @@ pub fn open_on_empty_library(app: &mut LightcraftApp) {
 /// The line under the buttons: dropping works anywhere in the window, and the shortcut is the
 /// one Import Photos… is bound to now, written as menus write it.
 pub fn hint(keymap: &Keymap, mac: bool) -> String {
+    // Android has no window to drop onto and no keyboard shortcut: the way
+    // in is the Import Photos button (the system photo picker) or sharing
+    // a photo to Lightforge from the gallery.
+    if cfg!(target_os = "android") {
+        return crate::i18n::tr("or share a photo to Lightforge from your gallery").to_string();
+    }
     // the browser build reads dropped files, not folders
     let drop = if cfg!(target_arch = "wasm32") {
         crate::i18n::tr("or drop photos into this window")
@@ -72,8 +78,13 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, rect: Rect) {
 
 /// `show` with its text in the colours of `t`: the Detail view's, on its Loupe Background.
 pub fn show_in(app: &mut LightcraftApp, ui: &mut egui::Ui, t: &Tokens, rect: Rect) {
-    // the browser build can't read a Lightroom catalog from disk: only offer what works there
-    let actions: &[EmptyAction] = if cfg!(target_arch = "wasm32") { &[IMPORT_PHOTOS] } else { &[IMPORT_PHOTOS, IMPORT_LIGHTROOM] };
+    // the browser build can't read a Lightroom catalog from disk, and on
+    // Android there is no catalog file to pick either: only offer what works
+    let actions: &[EmptyAction] = if cfg!(any(target_arch = "wasm32", target_os = "android")) {
+        &[IMPORT_PHOTOS]
+    } else {
+        &[IMPORT_PHOTOS, IMPORT_LIGHTROOM]
+    };
     let mac = ui.ctx().os() == egui::os::OperatingSystem::Mac;
     let hint = hint(&app.ui.settings.keymap, mac);
     let clicked = super::empty_state_in(

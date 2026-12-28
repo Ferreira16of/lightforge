@@ -67,13 +67,36 @@ fn welcome_last_page_gets_started_closes() {
 /// the pure decision ([`crate::dialogs::welcome_pages`]) for both answers.
 #[test]
 fn the_web_tour_omits_the_desktop_only_mcp_page() {
+    use crate::dialogs::WelcomeHost;
     let all = crate::dialogs::WELCOME_PAGES.as_slice();
-    assert_eq!(crate::dialogs::welcome_pages(false), all, "the desktop shows every page");
-    let web = crate::dialogs::welcome_pages(true);
+    assert_eq!(crate::dialogs::welcome_pages(WelcomeHost::Desktop), all, "the desktop shows every page");
+    let web = crate::dialogs::welcome_pages(WelcomeHost::Web);
     assert_eq!(web, &all[..all.len() - 1], "the web tour drops the last page");
     // the dropped page is the desktop-only one: its opening names the launch flow
     let (_, _, opening) = all.last().unwrap();
     assert!(opening.contains("--control 7980") && opening.contains("lightcraft-cli"), "{opening}");
+}
+
+/// Android is Lightforge: its tour drops the desktop-only MCP page, opens under the Lightforge
+/// name with the gallery import the phone actually has, and names no keyboard shortcut on any
+/// page, whatever the keymap binds.
+#[test]
+fn the_android_tour_is_lightforge_without_the_mcp_page_or_shortcuts() {
+    use crate::dialogs::{WelcomeHost, welcome_opening, welcome_page, welcome_pages};
+    let pages = welcome_pages(WelcomeHost::Android);
+    assert_eq!(pages.len(), crate::dialogs::WELCOME_PAGES.len() - 1, "no MCP page on Android");
+    for page in 0..pages.len() {
+        let (title, text, opening) = welcome_page(WelcomeHost::Android, page);
+        for line in [title, text, opening] {
+            assert!(!line.contains("LightCraft") && !line.contains("MCP") && !line.contains("lightcraft-cli"), "page {page}: {line}");
+        }
+        let shown = welcome_opening(page, opening, Some("Ctrl+Shift+I"), WelcomeHost::Android);
+        assert!(!shown.contains("Ctrl"), "page {page} names a shortcut: {shown}");
+    }
+    let (title, _, opening) = welcome_page(WelcomeHost::Android, 0);
+    assert_eq!(title, "Welcome to Lightforge");
+    assert!(opening.contains("Import Photos") && opening.contains("gallery"), "{opening}");
+    assert!(!opening.contains("File"), "no desktop menu path: {opening}");
 }
 
 /// The first frame decides the launch dialog, but records nothing until the dialog is presented:
@@ -260,8 +283,75 @@ fn the_tour_opens_once_the_library_window_is_dismissed() {
 /// greys out. The desktop keeps both menu paths and the live Print binding.
 #[test]
 fn the_web_tour_names_export_alone_not_the_desktop_print_menu() {
+    use crate::dialogs::WelcomeHost;
     use crate::panels::dialogs::welcome_opening;
-    assert_eq!(welcome_opening(4, "File › Export… · File › Print…", Some("Ctrl+P"), true), "File › Export…");
-    assert_eq!(welcome_opening(4, "File › Export… · File › Print…", Some("Ctrl+P"), false), "File › Export… · File › Print… (Ctrl+P).");
-    assert_eq!(welcome_opening(4, "File › Export… · File › Print…", None, false), "File › Export… · File › Print…");
+    assert_eq!(welcome_opening(4, "File › Export… · File › Print…", Some("Ctrl+P"), WelcomeHost::Web), "File › Export…");
+    assert_eq!(
+        welcome_opening(4, "File › Export… · File › Print…", Some("Ctrl+P"), WelcomeHost::Desktop),
+        "File › Export… · File › Print… (Ctrl+P)."
+    );
+    assert_eq!(welcome_opening(4, "File › Export… · File › Print…", None, WelcomeHost::Desktop), "File › Export… · File › Print…");
+}
+
+/// The Android host never installs the framework runtime with the shell's root environment, so
+/// framework surfaces used to fall back to the light theme while the dialog body painted with
+/// the app's dark tokens: light text washed out on a white frame (Galaxy A32, first launch).
+/// The dialog now carries its own theme scope; rendered the Android way — fonts and the dark
+/// theme applied, `raw_input_hook` + `logic` + `ui`, no `install_framework` — the frame behind
+/// the tour's heading must contrast with the heading's ink.
+#[test]
+fn the_welcome_frame_follows_the_dark_theme_without_a_shell_root() {
+    let ctx = egui::Context::default();
+    crate::theme::install_fonts(&ctx);
+    crate::theme::apply(&ctx);
+    let mut app = LightcraftApp::new(lightcraft_engine::Session::with_demo(), Services { png: None, ..Default::default() });
+    app.ui.language = crate::i18n::Locale::En;
+    app.ui.dialog = Some(Dialog::Welcome { page: 0 });
+    let mut shapes = Vec::new();
+    for frame in 0..8 {
+        let mut raw = crate::headless::HeadlessView::raw_input(egui::vec2(411.0, 800.0), 1.0, frame as f64 / 60.0, vec![]);
+        app.raw_input_hook(&ctx, &mut raw);
+        let mut out = ctx.run_ui(raw, |ui| {
+            app.logic(ui.ctx());
+            app.ui(ui);
+        });
+        out.textures_delta.clear();
+        shapes = out.shapes;
+    }
+    fn flat(shape: &egui::epaint::Shape, out: &mut Vec<egui::epaint::Shape>) {
+        match shape {
+            egui::epaint::Shape::Vec(shapes) => shapes.iter().for_each(|shape| flat(shape, out)),
+            egui::epaint::Shape::PaintChunk(chunk) => chunk.iter().for_each(|clipped| flat(&clipped.shape, out)),
+            other => out.push(other.clone()),
+        }
+    }
+    let mut painted = Vec::new();
+    shapes.iter().for_each(|shape| flat(&shape.shape, &mut painted));
+    let (at, heading) = painted
+        .iter()
+        .enumerate()
+        .find_map(|(at, shape)| match shape {
+            egui::epaint::Shape::Text(text) if text.galley.job.text.contains("Welcome to LightCraft") => Some((at, text)),
+            _ => None,
+        })
+        .expect("the tour heading is painted");
+    let ink = heading
+        .override_text_color
+        .unwrap_or_else(|| heading.galley.job.sections.first().map_or(heading.fallback_color, |section| section.format.color));
+    let center = egui::Rect::from_min_size(heading.pos, heading.galley.size()).center();
+    // the dialog frame: the last dialog-sized filled rect painted under the heading
+    let frame_fill = painted[..at]
+        .iter()
+        .filter_map(|shape| match shape {
+            egui::epaint::Shape::Rect(rect)
+                if rect.fill.a() == 255 && rect.rect.contains(center) && rect.rect.width() > 300.0 && rect.rect.height() < 500.0 =>
+            {
+                Some(rect.fill)
+            }
+            _ => None,
+        })
+        .next_back()
+        .expect("a dialog frame is painted under the heading");
+    let contrast = crate::button::contrast(ink, frame_fill);
+    assert!(contrast >= 4.5, "heading ink {ink:?} on frame {frame_fill:?}: contrast {contrast:.2}");
 }

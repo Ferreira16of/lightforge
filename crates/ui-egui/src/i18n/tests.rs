@@ -172,6 +172,14 @@ fn the_welcome_tour_is_translated_in_every_catalog() {
         let missing_formats: Vec<&str> = format_keys.iter().copied().filter(|key| !own_formats.contains_key(*key)).collect();
         assert!(missing_formats.is_empty(), "{}: no translation for {missing_formats:?}", language.code());
     }
+    // The Android tour's own first page (Lightforge, gallery import) is pt-BR only: that build
+    // embeds no other catalog, and the desktop never shows the page.
+    let (title, _, opening) = crate::dialogs::WELCOME_ANDROID_FIRST;
+    let pt_br = Locale::PtBr.catalog();
+    for key in [title, opening] {
+        assert!(pt_br.contains_key(key), "pt-br: no translation for {key:?}");
+    }
+    assert_eq!(pt_br[title], "Bem-vindo ao Lightforge");
 }
 
 /// Locale tags are matched leniently, so a system locale reaches a shipped language.

@@ -145,6 +145,80 @@ pub fn open_gallery_import() -> bool {
     }
 }
 
+/// Normaliza o toque Android antes do egui processar (host chama no
+/// `raw_input_hook`, antes do gancho do app). O egui-winit emula o dedo
+/// primário como `PointerMoved`/`PointerButton`, mas com dois buracos que
+/// matam o clique no aparelho real:
+///
+/// - Toque CANCELADO (gesto do sistema, janela perdendo o dedo): o
+///   egui-winit emite só `Touch(Cancel)` + `PointerGone`, sem soltar o
+///   botão — e `PointerGone` não solta nada no egui, então o ponteiro fica
+///   "pressionado" para sempre e o clique nunca completa.
+/// - Dedo que desce/sobe sem o `PointerButton` emulado (outra rota de
+///   entrada, filtro no caminho): sem press/release não há clique nenhum.
+///
+/// Aqui: dedo primário que desce sem press ganha press; que sobe ou é
+/// cancelado sem release ganha release (cancelamento também, antes do
+/// `PointerGone`). Press/release que já vieram do egui-winit não duplicam.
+/// `dedo_primario` é o estado entre frames, guardado pelo host: o id do
+/// dedo que virou o ponteiro (segundo dedo não solta o clique do
+/// primeiro). Devolve quantos eventos foram injetados (o host registra
+/// no log do aparelho).
+pub fn normalizar_toque(raw: &mut egui::RawInput, dedo_primario: &mut Option<egui::TouchId>) -> usize {
+    let tem_press = raw.events.iter().any(|e| {
+        matches!(e, egui::Event::PointerButton { button: egui::PointerButton::Primary, pressed: true, .. })
+    });
+    let tem_release = raw.events.iter().any(|e| {
+        matches!(e, egui::Event::PointerButton { button: egui::PointerButton::Primary, pressed: false, .. })
+    });
+    let mut injetados = 0;
+    let mut eventos = Vec::with_capacity(raw.events.len() + 2);
+    for evento in std::mem::take(&mut raw.events) {
+        match &evento {
+            egui::Event::PointerButton { button: egui::PointerButton::Primary, pressed, .. } => {
+                if !*pressed {
+                    *dedo_primario = None;
+                }
+                eventos.push(evento);
+            }
+            egui::Event::Touch { phase: egui::TouchPhase::Start, pos, id, .. } => {
+                let (pos, id) = (*pos, *id);
+                eventos.push(evento);
+                if dedo_primario.is_none() {
+                    *dedo_primario = Some(id);
+                }
+                if *dedo_primario == Some(id) && !tem_press {
+                    eventos.push(egui::Event::PointerMoved(pos));
+                    eventos.push(egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        modifiers: egui::Modifiers::NONE,
+                    });
+                    injetados += 2;
+                }
+            }
+            egui::Event::Touch { phase: egui::TouchPhase::End | egui::TouchPhase::Cancel, pos, id, .. } => {
+                let (pos, id) = (*pos, *id);
+                eventos.push(evento);
+                if *dedo_primario == Some(id) && !tem_release {
+                    eventos.push(egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed: false,
+                        modifiers: egui::Modifiers::NONE,
+                    });
+                    *dedo_primario = None;
+                    injetados += 1;
+                }
+            }
+            _ => eventos.push(evento),
+        }
+    }
+    raw.events = eventos;
+    injetados
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -163,6 +237,85 @@ mod tests {
         let insets = SafeInsets { top: f32::NAN, bottom: 10_000.0, left: -5.0, right: 10_000.0 };
         let rect = insets.shrink(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(360.0, 740.0)));
         assert!(rect.width() >= 1.0 && rect.height() >= 1.0);
+    }
+
+    fn toque(phase: egui::TouchPhase, id: u64) -> egui::Event {
+        egui::Event::Touch {
+            device_id: egui::TouchDeviceId(1),
+            id: egui::TouchId(id),
+            phase,
+            pos: egui::pos2(352.0, 521.0), // centro do Próximo no A32 (pontos)
+            force: None,
+        }
+    }
+
+    fn botao(pressed: bool) -> egui::Event {
+        egui::Event::PointerButton {
+            pos: egui::pos2(352.0, 521.0),
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
+    fn releases(raw: &egui::RawInput) -> usize {
+        raw.events
+            .iter()
+            .filter(|e| matches!(e, egui::Event::PointerButton { pressed: false, .. }))
+            .count()
+    }
+
+    #[test]
+    fn toque_cancelado_solta_o_botao_que_o_egui_winit_deixa_preso() {
+        // Sequência real do egui-winit: Started vira press; Cancelled vira
+        // só Touch(Cancel) + PointerGone, sem release.
+        let mut dedo = None;
+        let mut raw = egui::RawInput {
+            events: vec![toque(egui::TouchPhase::Start, 0), egui::Event::PointerMoved(egui::pos2(352.0, 521.0)), botao(true)],
+            ..Default::default()
+        };
+        assert_eq!(super::normalizar_toque(&mut raw, &mut dedo), 0, "press do egui-winit não duplica");
+        let mut raw = egui::RawInput {
+            events: vec![toque(egui::TouchPhase::Cancel, 0), egui::Event::PointerGone],
+            ..Default::default()
+        };
+        assert_eq!(super::normalizar_toque(&mut raw, &mut dedo), 1, "cancelamento ganha o release que faltava");
+        assert_eq!(releases(&raw), 1);
+        assert_eq!(dedo, None, "ponteiro não fica preso depois do cancelamento");
+    }
+
+    #[test]
+    fn dedo_sem_botao_emulado_ganha_press_e_release() {
+        let mut dedo = None;
+        let mut raw = egui::RawInput { events: vec![toque(egui::TouchPhase::Start, 0)], ..Default::default() };
+        assert_eq!(super::normalizar_toque(&mut raw, &mut dedo), 2);
+        let mut raw = egui::RawInput { events: vec![toque(egui::TouchPhase::End, 0)], ..Default::default() };
+        assert_eq!(super::normalizar_toque(&mut raw, &mut dedo), 1);
+        assert_eq!(releases(&raw), 1);
+        assert_eq!(dedo, None);
+    }
+
+    #[test]
+    fn toque_normal_do_egui_winit_nao_duplica_nem_o_segundo_dedo_solta() {
+        let mut dedo = None;
+        let mut raw = egui::RawInput {
+            events: vec![
+                toque(egui::TouchPhase::Start, 0),
+                egui::Event::PointerMoved(egui::pos2(352.0, 521.0)),
+                botao(true),
+                toque(egui::TouchPhase::Start, 1),
+                toque(egui::TouchPhase::End, 1),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(super::normalizar_toque(&mut raw, &mut dedo), 0);
+        assert_eq!(releases(&raw), 0, "segundo dedo não solta o clique do primeiro");
+        let mut raw = egui::RawInput {
+            events: vec![toque(egui::TouchPhase::End, 0), botao(false), egui::Event::PointerGone],
+            ..Default::default()
+        };
+        assert_eq!(super::normalizar_toque(&mut raw, &mut dedo), 0);
+        assert_eq!(dedo, None);
     }
 
     #[test]

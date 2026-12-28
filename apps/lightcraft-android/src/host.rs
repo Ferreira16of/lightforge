@@ -262,6 +262,11 @@ struct LightforgeApp {
     /// erro pt-BR com "Tentar de novo", não crash nem preto. Enquanto
     /// presente, a UI original não roda (sem laço de panic por quadro).
     erro_fatal: Option<String>,
+    /// Dedo primário entre frames (normalização de toque cancelado).
+    dedo_primario: Option<egui::TouchId>,
+    /// Quantos lotes de toque ainda vão pro log (evidência do aparelho
+    /// real sem inundar o arquivo: os primeiros toques contam a história).
+    toque_log_restante: u32,
 }
 
 impl LightforgeApp {
@@ -315,6 +320,8 @@ impl LightforgeApp {
             ui_apareceu: false,
             logic_rodou: false,
             erro_fatal: None,
+            dedo_primario: None,
+            toque_log_restante: 40,
         }
     }
 
@@ -368,7 +375,45 @@ impl eframe::App for LightforgeApp {
 
     /// Entrada crua passa pelo gancho da UI original antes do egui
     /// processar, igual desktop/web (barreiras de modal, entrada sintética).
+    /// Antes dele, o toque Android é normalizado (cancelamento solta o
+    /// botão que o egui-winit deixa preso; dedo sem press/release emulado
+    /// ganha os dois) e os primeiros lotes vão pro log: no aparelho real,
+    /// "nenhum botão funciona" tem que deixar evidência — sem linha de
+    /// toque no log, o dedo nunca chegou ao Rust (janela/Java); com
+    /// posição fora da tela, é escala; com posição certa, é modal/egui.
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        let injetados =
+            lightcraft_ui_egui::mobile_shell::normalizar_toque(raw, &mut self.dedo_primario);
+        let toque: Vec<String> = raw
+            .events
+            .iter()
+            .filter_map(|evento| match evento {
+                egui::Event::Touch { phase, pos, .. } => {
+                    Some(format!("Touch({phase:?} {:.0},{:.0})", pos.x, pos.y))
+                }
+                egui::Event::PointerButton { pos, pressed, .. } => Some(format!(
+                    "PointerButton({} {:.0},{:.0})",
+                    if *pressed { "down" } else { "up" },
+                    pos.x,
+                    pos.y
+                )),
+                egui::Event::PointerGone => Some("PointerGone".to_string()),
+                _ => None,
+            })
+            .collect();
+        if !toque.is_empty() && self.toque_log_restante > 0 {
+            self.toque_log_restante -= 1;
+            let tela = ctx.content_rect();
+            log::info!(
+                "Toque: {} (injetados {}, tela {:.0}x{:.0} pontos, ppp {:.2}, zoom {:.2})",
+                toque.join(" "),
+                injetados,
+                tela.width(),
+                tela.height(),
+                ctx.pixels_per_point(),
+                ctx.zoom_factor()
+            );
+        }
         self.app.raw_input_hook(ctx, raw);
     }
 
@@ -385,20 +430,35 @@ impl eframe::App for LightforgeApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         if !self.aplicado {
             self.aplicado = true;
-            lightcraft_ui_egui::mobile_shell::set_safe_insets(ui.ctx(), self.insets);
             lightcraft_ui_egui::mobile_shell::set_font_scale(ui.ctx(), self.font_scale);
             // fontScale do sistema vira o zoom da UI, preso numa faixa sã:
             // zoom zerado ou gigante esconderia a tela inteira.
             let zoom = lightcraft_ui_egui::mobile_shell::font_scale(ui.ctx());
             let zoom = if zoom.is_finite() { zoom.clamp(0.85, 1.3) } else { 1.0 };
             ui.ctx().set_zoom_factor(zoom);
+            // Insets vêm em dp físicos; ponto egui com zoom vale zoom dp,
+            // então a safe area em pontos é dp/zoom — sem isso, fontScale
+            // diferente de 1 desloca a área útil (e os alvos de toque com
+            // ela) em relação às barras do sistema.
+            let insets_pontos = SafeInsets {
+                top: self.insets.top / zoom,
+                bottom: self.insets.bottom / zoom,
+                left: self.insets.left / zoom,
+                right: self.insets.right / zoom,
+            };
+            lightcraft_ui_egui::mobile_shell::set_safe_insets(ui.ctx(), insets_pontos);
             let tela = ui.ctx().content_rect();
             log::info!(
-                "Primeiro quadro: tela {}x{} pontos, pixels por ponto {}, zoom {}",
+                "Primeiro quadro: tela {:.0}x{:.0} pontos (min {:.0},{:.0}), ppp {:.2}, ppp nativo {:?}, zoom {:.2}, insets dp topo {:.0} baixo {:.0}",
                 tela.width(),
                 tela.height(),
+                tela.min.x,
+                tela.min.y,
                 ui.ctx().pixels_per_point(),
-                zoom
+                ui.ctx().native_pixels_per_point(),
+                zoom,
+                self.insets.top,
+                self.insets.bottom
             );
         }
         for evento in crate::ponte_android::drenar_eventos() {
@@ -569,17 +629,28 @@ impl eframe::App for LightforgeApp {
                         });
                 });
         }
-        // Botao da camera manual (56dp), canto inferior direito acima da
-        // barra: abre a CameraManualActivity (Camera2/DNG, fallback JPEG
-        // honesto). A UI original continua inteira atras.
+        // Botoes Importar + camera manual (56dp), canto inferior direito
+        // acima da barra de abas, nos mesmos lugares/tamanhos da barra
+        // Java (que cobre os dois quando a janela dela mostra: mesmos
+        // rotulos, mesmas acoes, nada duplica). Sem a barra Java — ou com
+        // o egui vivo e ela nao — importar continua alcancavel aqui:
+        // Importar abre o photo picker pela ponte, Camera abre a
+        // CameraManualActivity (Camera2/DNG, fallback JPEG honesto). A UI
+        // original continua inteira atras.
         {
             let insets = lightcraft_ui_egui::mobile_shell::safe_insets(ui.ctx());
-            egui::Area::new(egui::Id::unique("lightforge-camera-botao"))
+            egui::Area::new(egui::Id::unique("lightforge-importar-camera-botoes"))
                 .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-12.0 - insets.right, -76.0 - insets.bottom))
                 .show(ui.ctx(), |ui| {
-                    if ui.add_sized([132.0, 56.0], egui::Button::new("Câmera manual")).clicked() {
-                        crate::ponte_android::abrir_camera();
-                    }
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        if ui.add_sized([148.0, 56.0], egui::Button::new("Importar fotos")).clicked() {
+                            crate::ponte_android::abrir_seletor();
+                        }
+                        if ui.add_sized([132.0, 56.0], egui::Button::new("Câmera manual")).clicked() {
+                            crate::ponte_android::abrir_camera();
+                        }
+                    });
                 });
         }
         // Cartao da biblioteca sobre o app: ultima foto importada com

@@ -6,21 +6,35 @@
 # continua build-apk.sh/Gradle numa maquina normal, com o mesmo
 # empacotamento (ver useLegacyPackaging em app/build.gradle).
 #
-# Empacotamento COMPRIMIDO (meta de tamanho do APK, rodada 3):
-# o .so entra DEFLATED no zip e o manifest declara
-# android:extractNativeLibs="true": o Android extrai o .so na
-# instalacao. APK de download ~28 MB em vez de ~70 MB stored; o preco
-# e disco instalado maior (APK + .so extraido) e instalacao um pouco
-# mais lenta. A alternativa moderna (extractNativeLibs=false, .so
-# stored/alinhado e mmap direto) so fecha a meta via AAB/Play, que
-# comprime na entrega; canal/chave release ainda nao decididos, entao
-# nada disso muda aqui. NUNCA zip -0 no .so neste script.
+# Empacotamento STORED (instalacao rapida, desde a v3/2026-12-28):
+# o .so entra SEM compressao (zip -0), alinhado a 16 KB pelo
+# zipalign -P 16, e o manifest declara extractNativeLibs="false":
+# o Android faz mmap do .so direto dentro do APK, sem extrair nada
+# na instalacao. Motivo: com .so DEFLATED (85 MB crus -> 33,5 MB) +
+# extractNativeLibs=true, o Galaxy A32 do Anthony ficou "instalando"
+# infinito na v1 E na v2 (versionCode corrigido nao resolveu) —
+# extrair/descomprimir 85 MB no instalador de aparelho fraco trava.
+# Preco: APK ~85 MB contra ~34 MB deflated (meta 35-60 estoura no
+# APK direto; so fecha via AAB/Play, que comprime na entrega, canal
+# ainda nao decidido). Instalado ocupa MENOS: sem copia extraida.
+# NUNCA voltar pra zip -9 no .so sem prova em aparelho fraco.
 #
 # Uso: packaging/android/montar-apk-manual.sh [caminho-do-.so] [apk-saida]
 # Padrao: target/aarch64-linux-android/android/liblightcraft_android.so
 #         -> app/build/manual-release/lightforge-release-debugsigned.apk
 # Chave: $KEYSTORE (padrao ~/workspace/toolchains/debug.keystore,
 # senha "android"); nenhuma chave/segredo mora no repo.
+#
+# REGRA PERMANENTE DE ATUALIZACAO (Anthony, 2026-12-28): todo APK
+# entregue tem que atualizar POR CIMA do instalado, sem desinstalar.
+# Isso exige, sem excecao: (1) MESMA chave de assinatura sempre
+# (debug.keystore acima; trocar a chave = instalador recusa update);
+# (2) versionCode SEMPRE MAIOR a cada APK entregue (lido de
+# app/build.gradle abaixo, fonte unica; nunca hardcodar aqui — foi
+# isso que travou o "atualizar" em 2026-12-28, script em 1 com o
+# gradle ja mandando subir); (3) mesmo applicationId
+# br.ferreira.lightforge. Antes de entregar: conferir os tres no APK
+# final com aapt2 dump badging + apksigner verify --print-certs.
 set -euo pipefail
 
 TC="${TOOLCHAINS:-$HOME/workspace/toolchains}"
@@ -59,7 +73,7 @@ sed 's|<manifest |<manifest package="br.ferreira.lightforge" |' \
     "$REPO/packaging/android/app/src/main/AndroidManifest.xml" \
     > "$WORK/AndroidManifest.xml"
 grep -q 'android:extractNativeLibs="true"' "$WORK/AndroidManifest.xml" || {
-    echo 'manifest sem extractNativeLibs=true: .so comprimido nao instalaria' >&2
+    echo 'manifest sem extractNativeLibs=true: v4 volta ao formato do primeiro APK que instalou' >&2
     exit 1
 }
 
@@ -75,25 +89,37 @@ javac -source 17 -target 17 -encoding UTF-8 \
 
 "$BT/aapt2" compile --dir "$REPO/packaging/android/app/src/main/res" \
     -o "$WORK/compiled.zip"
+# versionCode/versionName: fonte unica em app/build.gradle (regra de
+# atualizacao acima). Se nao ler, aborta em vez de chutar numero.
+GRADLE="$REPO/packaging/android/app/build.gradle"
+VERSION_CODE="$(sed -n 's/^[[:space:]]*versionCode[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$GRADLE" | head -1)"
+VERSION_NAME="$(sed -n "s/^[[:space:]]*versionName[[:space:]]*'\([^']*\)'.*/\1/p" "$GRADLE" | head -1)"
+[ -n "$VERSION_CODE" ] && [ -n "$VERSION_NAME" ] || {
+    echo "versionCode/versionName nao lidos de $GRADLE" >&2; exit 1; }
+echo "versao: code=$VERSION_CODE name=$VERSION_NAME (de app/build.gradle)"
 "$BT/aapt2" link -o "$WORK/unsigned.apk" \
     -I "$TC/android-sdk/platforms/android-35/android.jar" \
     --manifest "$WORK/AndroidManifest.xml" \
     --min-sdk-version 26 --target-sdk-version 35 \
-    --version-code 1 --version-name 0.24.0-lightforge.1 \
+    --version-code "$VERSION_CODE" --version-name "$VERSION_NAME" \
     "$WORK/compiled.zip"
 
-# .so, dex e licencas DEFLATED (-9). As entradas do aapt2 (resources.arsc
-# stored/alinhado, PNGs) ficam como estao: recomprimir o APK inteiro
-# quebra a instalacao em Android novo.
+# .so STORED (-0, mmap direto, extractNativeLibs=false); dex e
+# licencas DEFLATED (-9, sao pequenos). As entradas do aapt2
+# (resources.arsc stored/alinhado, PNGs) ficam como estao:
+# recomprimir o APK inteiro quebra a instalacao em Android novo.
 (cd "$WORK" && zip -9 -q unsigned.apk \
-    lib/arm64-v8a/liblightcraft_android.so classes.dex \
+    lib/arm64-v8a/liblightcraft_android.so)
+(cd "$WORK" && zip -9 -q unsigned.apk \
+    classes.dex \
     assets/licenses/NOTICE assets/licenses/LICENSE-MIT \
     assets/licenses/LICENSE-APACHE assets/licenses/ATTRIBUTION.md \
     assets/licenses/OFL-Inter.txt assets/licenses/ISC-Lucide.txt)
 
-# -P 16: alinhamento de pagina de 16 KB das entradas stored (Android
-# 15+); o .so comprimido e extraido, e o alinhamento de 16 KB dele
-# mesmo vem do link Rust (-z max-page-size=16384, ver build-apk.sh).
+# -P 16: alinhamento de pagina de 16 KB das entradas stored — o .so
+# stored PRECISA comecar alinhado pra mmap (extractNativeLibs=false);
+# o alinhamento interno dele vem do link Rust (-z max-page-size=16384,
+# ver build-apk.sh, LOAD align 0x4000).
 "$BT/zipalign" -f -P 16 4 "$WORK/unsigned.apk" "$WORK/aligned.apk"
 "$BT/apksigner" sign --ks "$KEYSTORE" --ks-pass pass:android \
     --key-pass pass:android --out "$APK" "$WORK/aligned.apk"

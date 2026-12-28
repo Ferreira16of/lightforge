@@ -64,9 +64,16 @@ android {
         // teste externo), nunca reutilizar nem diminuir; rebuild local de
         // desenvolvimento pode repetir o mesmo numero. versionName acompanha:
         // <versao-base>-lightforge.<n>, com <n> subindo junto. Historico:
-        // 1 = 0.24.0-lightforge.1 (primeiro APK). Proximo APK entregue = 2.
-        versionCode 1
-        versionName '0.24.0-lightforge.1'
+        // 1 = 0.24.0-lightforge.1 (primeiro APK); 2 = correcao tela preta
+        // (2026-12-28; o script manual tinha ficado em 1 e o instalador
+        // travava no "atualizar" com o mesmo versionCode); 3 = .so stored
+        // + extractNativeLibs=false (v2 tambem ficou "instalando"
+        // infinito no Galaxy A32: extrair .so deflated de 85 MB);
+        // 4 = volta ao empacotamento do primeiro (deflated/extract=true),
+        // instalou no A32 mas toque morto no Bem-vindo; 5 = correcao do
+        // toque/barra Java + tour Lightforge. Proximo = 6.
+        versionCode 5
+        versionName '0.24.0-lightforge.5'
         ndk {
             // arm64 primeiro; split por ABI e obrigatorio (universal passa de 250 MB).
             abiFilters 'arm64-v8a'
@@ -88,16 +95,16 @@ android {
 
     packaging {
         jniLibs {
-            // Empacotamento COMPRIMIDO (meta 35-60 MB do APK): legacy=true
-            // = .so DEFLATED no APK + extractNativeLibs=true no manifest
-            // (extraido na instalacao). Medido 2026-12-28: .so cru
-            // 69,52 MB -> APK ~28 MB comprimido, contra 69,94 MB stored.
-            // Preco: disco instalado maior (APK + .so extraido). A rota
-            // moderna (false = .so stored/alinhado, mmap direto, sem
-            // extrair) so fecha a meta via AAB/Play, que comprime na
-            // entrega; canal/chave release nao decididos, nao trocar
-            // sem essa decisao. Alinhamento de pagina de 16 KB do .so
-            // vem do link Rust (-z max-page-size=16384).
+            // Empacotamento STORED (instalacao rapida): legacy=false
+            // = .so sem compressao, alinhado, + extractNativeLibs=false
+            // no manifest (mmap direto do APK, sem extrair na
+            // instalacao). Trocado em 2026-12-28 depois de o Galaxy A32
+            // ficar "instalando" infinito com .so DEFLATED de 85 MB +
+            // extractNativeLibs=true (v1 e v2). Preco: APK ~85 MB
+            // contra ~34 MB deflated (meta 35-60 so via AAB/Play, que
+            // comprime na entrega; canal nao decidido). Alinhamento de
+            // pagina de 16 KB do .so vem do link Rust
+            // (-z max-page-size=16384) + zipalign -P 16.
             useLegacyPackaging true
         }
     }

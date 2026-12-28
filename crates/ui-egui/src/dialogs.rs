@@ -106,20 +106,57 @@ pub(crate) const WELCOME_PAGES: [(&str, &str, &str); 6] = [
 ];
 
 /// The tour page that names the desktop-only launch flow: an MCP agent attaches over a `--control`
-/// port, which only the desktop app listens on. The browser build omits the page rather than
-/// telling browser users to launch a desktop binary.
+/// port, which only the desktop app listens on. The browser and Android builds omit the page rather
+/// than telling their users to launch a desktop binary.
 const WELCOME_DESKTOP_ONLY_PAGE: usize = 5;
 
-/// The tour's pages for `web_host` (the browser build) against the desktop's: the browser has no
-/// `--control` port for `lightcraft-cli` to attach to, so its tour omits [`WELCOME_DESKTOP_ONLY_PAGE`].
-/// The parameter is the pure decision; the running host passes [`welcome_pages_host`]'s answer.
-pub(crate) fn welcome_pages(web_host: bool) -> &'static [(&'static str, &'static str, &'static str)] {
-    if web_host { &WELCOME_PAGES[..WELCOME_DESKTOP_ONLY_PAGE] } else { &WELCOME_PAGES }
+/// Which host the tour is running on: the desktop shows every page with its live shortcuts, the
+/// browser drops the desktop-only page and Print, and Android (Lightforge) drops the desktop-only
+/// page, every shortcut and the desktop's name and menu path for importing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WelcomeHost {
+    Desktop,
+    Web,
+    Android,
 }
 
-/// The pages this build's host shows: the web build (wasm32) hides the desktop-only page.
-fn welcome_pages_host() -> &'static [(&'static str, &'static str, &'static str)] {
-    welcome_pages(cfg!(target_arch = "wasm32"))
+impl WelcomeHost {
+    /// This build's host.
+    fn current() -> Self {
+        if cfg!(target_os = "android") {
+            Self::Android
+        } else if cfg!(target_arch = "wasm32") {
+            Self::Web
+        } else {
+            Self::Desktop
+        }
+    }
+}
+
+/// The Android tour's first page: the app is Lightforge there, and photos come in through the
+/// Import Photos button and the system gallery, not a File menu with a keyboard shortcut. The
+/// body is the desktop page's. Only the pt-BR catalog carries these two lines (the Android build
+/// embeds no other catalog; other languages fall back to English, as everywhere on Android).
+pub(crate) const WELCOME_ANDROID_FIRST: (&str, &str, &str) = (
+    "Welcome to Lightforge",
+    "A fast, non-destructive photo library and raw developer: your originals stay untouched, and every edit can be revisited or reset.",
+    "Tap Import Photos… and choose photos from your gallery.",
+);
+
+/// The tour's pages for `host`: only the desktop has a `--control` port for `lightcraft-cli` to
+/// attach to, so the other hosts' tours omit [`WELCOME_DESKTOP_ONLY_PAGE`]. The parameter is the
+/// pure decision; the running host passes [`WelcomeHost::current`]'s answer.
+pub(crate) fn welcome_pages(host: WelcomeHost) -> &'static [(&'static str, &'static str, &'static str)] {
+    match host {
+        WelcomeHost::Desktop => &WELCOME_PAGES,
+        WelcomeHost::Web | WelcomeHost::Android => &WELCOME_PAGES[..WELCOME_DESKTOP_ONLY_PAGE],
+    }
+}
+
+/// One tour page's (title, text, opening) for `host`: Android's first page is Lightforge's own
+/// ([`WELCOME_ANDROID_FIRST`]); every other page is the shared one.
+pub(crate) fn welcome_page(host: WelcomeHost, page: usize) -> (&'static str, &'static str, &'static str) {
+    if host == WelcomeHost::Android && page == 0 { WELCOME_ANDROID_FIRST } else { WELCOME_PAGES[page] }
 }
 
 /// The command whose shortcut a tour page's opening line names.
@@ -138,14 +175,18 @@ fn welcome_page_command(page: usize) -> Option<&'static str> {
 const WELCOME_PRINT_PAGE: usize = 4;
 
 /// The opening line a tour page paints under its text: the pages that name a shortcut carry the
-/// command's live binding (`keys`), the Share page names Export alone on the web host, and the
-/// rest paint the page's own sentence.
-pub(crate) fn welcome_opening(page: usize, opening: &str, keys: Option<&str>, web_host: bool) -> String {
-    match (page, keys, web_host) {
-        (WELCOME_PRINT_PAGE, _, true) => crate::i18n::tr("File › Export…").to_string(),
-        (0, Some(keys), _) => crate::i18n::tr_format!("Bring photos in with File › Import Photos… ({keys}).", keys = keys),
-        (2, Some(keys), _) => crate::i18n::tr_format!("View › Detail View ({keys}).", keys = keys),
-        (WELCOME_PRINT_PAGE, Some(keys), _) => crate::i18n::tr_format!("File › Export… · File › Print… ({keys}).", keys = keys),
+/// command's live binding (`keys`), the Share page names Export alone on the web host, Android
+/// never names a keyboard shortcut, and the rest paint the page's own sentence.
+pub(crate) fn welcome_opening(page: usize, opening: &str, keys: Option<&str>, host: WelcomeHost) -> String {
+    match (page, keys, host) {
+        (WELCOME_PRINT_PAGE, _, WelcomeHost::Web) => crate::i18n::tr("File › Export…").to_string(),
+        (0, Some(keys), WelcomeHost::Desktop | WelcomeHost::Web) => {
+            crate::i18n::tr_format!("Bring photos in with File › Import Photos… ({keys}).", keys = keys)
+        }
+        (2, Some(keys), WelcomeHost::Desktop | WelcomeHost::Web) => crate::i18n::tr_format!("View › Detail View ({keys}).", keys = keys),
+        (WELCOME_PRINT_PAGE, Some(keys), WelcomeHost::Desktop) => {
+            crate::i18n::tr_format!("File › Export… · File › Print… ({keys}).", keys = keys)
+        }
         _ => crate::i18n::tr(opening).to_string(),
     }
 }
@@ -154,10 +195,11 @@ pub(crate) fn welcome_opening(page: usize, opening: &str, keys: Option<&str>, we
 /// tour is finished (Next on the last page) or skipped.
 fn welcome_body(app: &LightcraftApp, ui: &mut egui::Ui, t: &Tokens, page: &mut usize, close: &mut bool) {
     let space = craft::ui::runtime::env::Env::of(ui).tokens.space;
-    let pages = welcome_pages_host();
+    let host = WelcomeHost::current();
+    let pages = welcome_pages(host);
     let last = pages.len() - 1;
     *page = (*page).min(last);
-    let (title, text, opening) = pages[*page];
+    let (title, text, opening) = welcome_page(host, *page);
     ui.add_space(space.gap.tight);
     ui.label(egui::RichText::new(crate::i18n::tr(title)).font(Tokens::role(ui, TypeRole::Heading)).color(t.text));
     ui.label(egui::RichText::new(crate::i18n::tr(text)).color(t.text_label));
@@ -166,10 +208,13 @@ fn welcome_body(app: &LightcraftApp, ui: &mut egui::Ui, t: &Tokens, page: &mut u
     // paint theirs (`menubar::shortcut_text`: `⌘⇧I` on macOS, `Ctrl+Shift+I` elsewhere) — never
     // a hard-coded key. A command whose binding was removed shows the menu path alone.
     let mac = ui.ctx().os() == egui::os::OperatingSystem::Mac;
-    let keys = welcome_page_command(*page)
+    // Android has no keyboard shortcut to name, whatever the keymap holds.
+    let keys = (host != WelcomeHost::Android)
+        .then(|| welcome_page_command(*page))
+        .flatten()
         .and_then(|id| crate::shortcuts::shortcut_of(&app.ui.settings.keymap, id))
         .map(|sc| crate::menus::menubar::shortcut_text(sc, mac));
-    let opening = welcome_opening(*page, opening, keys.as_deref(), cfg!(target_arch = "wasm32"));
+    let opening = welcome_opening(*page, opening, keys.as_deref(), host);
     ui.label(egui::RichText::new(opening).color(t.text_dim));
     ui.add_space(space.gap.item);
     // progress dots, centred: the active page's is the accent
@@ -485,6 +530,26 @@ impl Footer {
     }
 }
 
+/// The theme scope a dialog is shown under: the app's own theme and mode, stated at the dialog
+/// itself rather than only at the window's root. A host that never installed the framework
+/// runtime with the shell's root environment (the Android host) leaves framework surfaces on the
+/// fallback light theme, while the dialog body paints with the app's dark tokens — light text on
+/// a white frame. The scope makes frame and body agree on every host; it is the same theme the
+/// root carries where the root is installed, so nothing changes there. High contrast keeps the
+/// framework's own palette, as the Library rows' scope does.
+fn dialog_theme_scope(app: &LightcraftApp, ctx: &egui::Context) -> craft::ui::runtime::env::ThemeScope {
+    let kind = crate::theme::current(ctx).unwrap_or_else(|| app.ui.settings.theme(app.system_theme(ctx)));
+    let mode = if kind.is_dark() { craft::theme::Mode::Dark } else { craft::theme::Mode::Light };
+    let scope = craft::ui::runtime::env::ThemeScope::new().mode(mode);
+    if craft::ui::style::StyleCx::with_root(ctx, |cx| cx.contrast() == craft::theme::Contrast::High) {
+        return scope;
+    }
+    match crate::theme::framework_theme(kind) {
+        Some(theme) => scope.theme(theme),
+        None => scope,
+    }
+}
+
 /// The generic dialog in one framework `Dialog`: the body is `dialog_content`, the footer the Cancel/confirm pair,
 /// Escape and Enter are the framework's, and the open state is `app.ui.dialog`.
 /// The framework dialog's padding on both sides of its body, together.
@@ -493,7 +558,7 @@ const DIALOG_PADDING: f32 = 16.0;
 fn shell(app: &mut LightcraftApp, host: &mut egui::Ui, blocked: bool) {
     use std::cell::Cell;
 
-    use craft::ui::contract::{Bind, Props as _, ShowContainer as _};
+    use craft::ui::contract::{Bind, Pad, Props as _, ShowContainer as _};
     use craft::ui::dialog::Dialog as FrameworkDialog;
 
     let ctx = host.ctx().clone();
@@ -652,42 +717,54 @@ fn shell(app: &mut LightcraftApp, host: &mut egui::Ui, blocked: bool) {
     } else {
         Vec::new()
     };
-    let output = dialog
-        .show(host, |ui, _| {
-            let real = !ui.is_sizing_pass() && !craft::ui::runtime::measure::active(ui.ctx());
-            if real {
-                shown_layer.set(Some(ui.layer_id()));
-                // The body's visible part, between the title and the footer.
-                crate::widgets::register_geometry(ui.ctx(), "dialog:body", ui.clip_rect());
-            }
-            if import {
-                // The review is as large as its window (it can be resized): its body takes the width the dialog gives
-                // it, less the scroll bar's gutter while it scrolls; a width of its own would run under the clip.
-                // It sizes its photo grid to the room the window's body has, not to the endless height of a scrolling
-                // body; the body itself still scrolls what goes on below (an opened recipe).
-                let window_h = ctx.data(|d| d.get_temp::<f32>(id.with("window-height"))).unwrap_or(crate::import::DIALOG_SIZE[1]);
-                let room = (window_h - chrome).min(body_max).max(DIALOG_MIN_BODY);
-                crate::import::note_body_room(ui, room);
-            } else {
-                ui.set_min_width(width);
-                ui.set_max_width(max_width);
-            }
-            ui.spacing_mut().item_spacing.y = craft::ui::runtime::env::Env::of(ui).tokens.space.gap.item;
-            // (the import review and Print size their own lists to the dialog)
-            fit_lists(ui, !import && !print, body_max, |ui| dialog_content(app, ui, &t, body_max, &mut confirm, &mut close, &mut dlg));
-            if import {
-                crate::import::note_dialog_bottom(ui);
-            }
-            if real {
-                content_w = ui.min_rect().width();
-                content_h = ui.min_rect().height();
-            }
-            can_now.set(Some(can_confirm(app, &dlg, informational)));
-        })
-        .output;
+    // Under the dialog's own theme scope (`dialog_theme_scope`), so the frame follows the app's
+    // theme even where the host never installed the shell's root environment.
+    let scope = dialog_theme_scope(app, &ctx);
+    let mut dialog = Some(dialog);
+    let mut shown = None;
+    craft::ui::layout_components::Stack::new().id_salt("lightcraft-dialog-theme").pad(Pad::None).theme(scope).show(host, |ui, _| {
+        if let Some(dialog) = dialog.take() {
+            shown = Some(
+                dialog
+                    .show(ui, |ui, _| {
+                        let real = !ui.is_sizing_pass() && !craft::ui::runtime::measure::active(ui.ctx());
+                        if real {
+                            shown_layer.set(Some(ui.layer_id()));
+                            // The body's visible part, between the title and the footer.
+                            crate::widgets::register_geometry(ui.ctx(), "dialog:body", ui.clip_rect());
+                        }
+                        if import {
+                            // The review is as large as its window (it can be resized): its body takes the width the dialog gives
+                            // it, less the scroll bar's gutter while it scrolls; a width of its own would run under the clip.
+                            // It sizes its photo grid to the room the window's body has, not to the endless height of a scrolling
+                            // body; the body itself still scrolls what goes on below (an opened recipe).
+                            let window_h = ctx.data(|d| d.get_temp::<f32>(id.with("window-height"))).unwrap_or(crate::import::DIALOG_SIZE[1]);
+                            let room = (window_h - chrome).min(body_max).max(DIALOG_MIN_BODY);
+                            crate::import::note_body_room(ui, room);
+                        } else {
+                            ui.set_min_width(width);
+                            ui.set_max_width(max_width);
+                        }
+                        ui.spacing_mut().item_spacing.y = craft::ui::runtime::env::Env::of(ui).tokens.space.gap.item;
+                        // (the import review and Print size their own lists to the dialog)
+                        fit_lists(ui, !import && !print, body_max, |ui| dialog_content(app, ui, &t, body_max, &mut confirm, &mut close, &mut dlg));
+                        if import {
+                            crate::import::note_dialog_bottom(ui);
+                        }
+                        if real {
+                            content_w = ui.min_rect().width();
+                            content_h = ui.min_rect().height();
+                        }
+                        can_now.set(Some(can_confirm(app, &dlg, informational)));
+                    })
+                    .output,
+            );
+        }
+    });
     if !withheld.is_empty() {
         ctx.input_mut(|input| input.events.extend(withheld));
     }
+    let Some(output) = shown else { return };
     if !real {
         return;
     }
