@@ -1074,7 +1074,7 @@ pub extern "system" fn Java_br_ferreira_lightforge_LightforgeActivity_nativeSele
     mut env: EnvUnowned<'local>,
     activity: JObject<'local>,
     uris: JObjectArray<'local, JString<'local>>,
-    cancelado: bool,
+    cancelado: jni::sys::jboolean,
 ) {
     // Fronteira JNI: panic nunca atravessa para o Java (seria abort do
     // runtime); vira mensagem pt-BR e o app continua aberto.
@@ -1151,7 +1151,7 @@ pub extern "system" fn Java_br_ferreira_lightforge_LightforgeActivity_nativeBack
     mut env: EnvUnowned<'local>,
     activity: JObject<'local>,
     uri: JString<'local>,
-    cancelado: bool,
+    cancelado: jni::sys::jboolean,
 ) {
     // Fronteira JNI: panic nunca atravessa para o Java (seria abort do
     // runtime); vira mensagem pt-BR e o app continua aberto.
@@ -1247,4 +1247,102 @@ pub extern "system" fn Java_br_ferreira_lightforge_LightforgeActivity_nativeCame
             Ok(())
         });
     });
+}
+
+/// Ligação explícita dos callbacks Java -> Rust, disparada pelo
+/// `System.loadLibrary("lightcraft_android")` no static init da
+/// `LightforgeActivity`.
+///
+/// Por que isto existe (Galaxy A32, v7): o `NativeActivity` do framework
+/// abre o `.so` por caminho (dlopen) só para achar o
+/// `ANativeActivity_onCreate`; isso NÃO associa a biblioteca ao
+/// classloader do app nem chama `JNI_OnLoad`. Sem o `loadLibrary` no
+/// Java, os métodos `native` da subclasse não resolviam símbolo nenhum e
+/// toda chamada Java -> Rust (picker, share, backup, câmera) morria com
+/// `UnsatisfiedLinkError` antes de entrar aqui — egui vivo, importar
+/// morto. O `loadLibrary` sozinho já corrige pela busca por nome
+/// (`Java_br_ferreira_...`); o `RegisterNatives` abaixo é o reforço: liga
+/// nome+assinatura direto no ponteiro, sem depender de símbolo exportado
+/// sobreviver a strip/visibilidade em build futuro.
+///
+/// Contrato de segurança: NUNCA falha o carregamento. Qualquer erro
+/// (classe não achada, assinatura desencontrada) limpa a exceção Java,
+/// registra no log e devolve `JNI_VERSION_1_6` do mesmo jeito — a busca
+/// por nome continua valendo como reserva, e o app abre. Devolver erro
+/// aqui derrubaria a inicialização da Activity inteira, que é muito pior
+/// que importar quebrado com diagnóstico.
+///
+/// `FindClass` dentro do `JNI_OnLoad` usa o classloader de quem chamou o
+/// `loadLibrary` (regra especial do JNI): como quem chama é a própria
+/// `LightforgeActivity`, a classe do app é encontrada.
+#[unsafe(no_mangle)]
+pub extern "system" fn JNI_OnLoad(
+    vm: *mut jni::sys::JavaVM,
+    _reservado: *mut std::ffi::c_void,
+) -> jni::sys::jint {
+    // SAFETY: ponteiro entregue pela ART ao loadLibrary, válido e não
+    // nulo por contrato do JNI_OnLoad. from_raw é idempotente
+    // (get_or_init no singleton), então o inicializar pode repetir depois.
+    let vm = unsafe { JavaVM::from_raw(vm) };
+    let ligou = vm.attach_current_thread(|env| {
+        let resultado = (|| -> jni::errors::Result<()> {
+            let classe = env.find_class(jni_str!("br/ferreira/lightforge/LightforgeActivity"))?;
+            // SAFETY: nome, assinatura e ponteiro conferem um a um com os
+            // métodos `native` da LightforgeActivity.java (instância, this
+            // = JObject) e com as funções Java_* logo acima; o script
+            // packaging/android/verificar-ponte-jni.py confere os três
+            // lados (Java, tabela, símbolos do .so) nome a nome.
+            unsafe {
+                env.register_native_methods(
+                    &classe,
+                    &[
+                        jni::NativeMethod::from_raw_parts(
+                            jni_str!("nativeIntent"),
+                            jni_str!("(Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;)V"),
+                            Java_br_ferreira_lightforge_LightforgeActivity_nativeIntent
+                                as *mut std::ffi::c_void,
+                        ),
+                        jni::NativeMethod::from_raw_parts(
+                            jni_str!("nativeSeletorResultado"),
+                            jni_str!("([Ljava/lang/String;Z)V"),
+                            Java_br_ferreira_lightforge_LightforgeActivity_nativeSeletorResultado
+                                as *mut std::ffi::c_void,
+                        ),
+                        jni::NativeMethod::from_raw_parts(
+                            jni_str!("nativeMensagem"),
+                            jni_str!("(Ljava/lang/String;Ljava/lang/String;)V"),
+                            Java_br_ferreira_lightforge_LightforgeActivity_nativeMensagem
+                                as *mut std::ffi::c_void,
+                        ),
+                        jni::NativeMethod::from_raw_parts(
+                            jni_str!("nativeBackupResultado"),
+                            jni_str!("(Ljava/lang/String;Z)V"),
+                            Java_br_ferreira_lightforge_LightforgeActivity_nativeBackupResultado
+                                as *mut std::ffi::c_void,
+                        ),
+                        jni::NativeMethod::from_raw_parts(
+                            jni_str!("nativeCameraResultado"),
+                            jni_str!("([Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"),
+                            Java_br_ferreira_lightforge_LightforgeActivity_nativeCameraResultado
+                                as *mut std::ffi::c_void,
+                        ),
+                    ],
+                )
+            }
+        })();
+        if resultado.is_err() {
+            // Exceção Java pendente ao sair do JNI_OnLoad faria o
+            // loadLibrary lançar e a Activity nem nascer. Limpa sempre.
+            env.exception_clear();
+        }
+        resultado
+    });
+    match ligou {
+        Ok(()) => log::info!("Ponte Java->Rust registrada via RegisterNatives (5 callbacks)."),
+        Err(erro) => log::error!(
+            "RegisterNatives da ponte falhou ({erro}); vale a busca por nome \
+             dos símbolos Java_* (loadLibrary já associou a biblioteca)."
+        ),
+    }
+    jni::sys::JNI_VERSION_1_6
 }

@@ -22,4 +22,4 @@ craft-image-codecs = { workspace = true }
 [target.'cfg(target_os = "android")'.dependencies]
 # Sem jxl-encode na v1 Android (export JPEG XL fora, decisao 2026-12-27);
 # demais formatos default mantidos.
-craft-image-codecs = { workspace = true, default-features = false, features = ["dds", "dicom", "dpx", "exr", "fits", "iff", "jp2", "jpegls", "pnm", "tga", "tiff", "webp", "xpm"] }
+craft-image-codecs = { workspace = true, default-features = false, features = ["tiff", "webp"] }

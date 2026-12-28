@@ -333,7 +333,9 @@ fn toast_paint(
 }
 
 /// Paint a centred, dimmed message (empty states). Each line wraps to the area, so a long one (a
-/// translation, an album named in it) is not cut off at its edges.
+/// translation, an album named in it) is not cut off at its edges. `title`/`body` are English
+/// source strings: translation happens here (`tr`), so callers pass the key, never a raw label
+/// painted elsewhere. Already-translated text passes through unchanged (no catalog hit).
 pub fn empty_message(ui: &egui::Ui, rect: Rect, title: &str, body: &str) {
     empty_message_in(ui, &Tokens::get(ui.ctx()), rect, title, body);
 }
@@ -390,7 +392,10 @@ pub fn empty_state_in(
     };
     let title = centred(ui, crate::i18n::tr(title), Tokens::role(ui, TypeRole::Heading), t.text_label);
     let body = centred(ui, crate::i18n::tr(body), Tokens::role(ui, TypeRole::Body), t.text_dim);
-    let hint = hint.map(|h| centred(ui, h, Tokens::role(ui, TypeRole::Label), t.text_dim));
+    // The hint goes through `tr` too: a source-string hint translates, an
+    // already-translated line or a bare shortcut ("Ctrl+Shift+I") has no
+    // catalog entry and passes through as written.
+    let hint = hint.map(|h| centred(ui, crate::i18n::tr(h), Tokens::role(ui, TypeRole::Label), t.text_dim));
     // the buttons' widths, and whether they fit side by side (else one above the other)
     const BUTTON_H: f32 = 30.0;
     const GAP: f32 = 8.0;

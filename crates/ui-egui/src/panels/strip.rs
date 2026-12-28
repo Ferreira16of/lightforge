@@ -88,15 +88,46 @@ pub(crate) fn show_in_shell(app: &mut LightcraftApp, ui: &mut egui::Ui, rtl: boo
     show(app, &mut child);
 }
 
-/// Largura de um item da barra inferior para a largura útil dada: no máximo
-/// os 72dp de sempre, mas encolhendo para os seis primeiros itens (Biblioteca
-/// a Máscara) caberem inteiros com um quarto do sétimo (Olhos) espiando na
-/// borda — a espiada é o sinal de que a barra rola. Em 411dp (Galaxy A32)
-/// dá ~66dp por item; abaixo de ~350dp o piso de 56dp mantém o alvo de
-/// toque e a barra simplesmente rola mais. Sem isso, 72dp fixos cortavam
-/// Máscara/Olhos na borda direita do aparelho.
+/// Largura de um item da barra inferior para a largura útil dada. Em
+/// largura de celular (até 432dp) os seis primeiros itens (Biblioteca a
+/// Máscara) dividem a barra EXATA: nenhum item cortado na borda direita —
+/// o sétimo (Olhos) fica inteiro fora da tela e quem avisa que a barra
+/// rola é o fade + seta da borda (`paint_nav_scroll_hint`). A espiada de
+/// um quarto de item de antes lia como corte feio no A32 (v7: "Olho…"
+/// fatiado). Em 411dp dá 68,5dp por item; abaixo de 336dp o piso de 56dp
+/// mantém o alvo de toque e a barra rola mais (o fade cobre a espiada).
+/// Acima de 432dp vale o item de sempre, 72dp.
 fn bottom_nav_item_width(available: f32) -> f32 {
-    (available / 6.25).clamp(56.0, 72.0)
+    if available <= 432.0 {
+        (available / 6.0).clamp(56.0, 72.0)
+    } else {
+        72.0
+    }
+}
+
+/// Fade + seta na borda da barra inferior quando há item fora da tela
+/// naquele lado: é o sinal de "rola para o lado", no lugar do item
+/// fatiado na borda. Pintado sobre a barra, sem consumir toque (o dedo
+/// rola a barra por cima dele).
+fn paint_nav_scroll_hint(ui: &egui::Ui, rect: egui::Rect, chrome: egui::Color32, ink: egui::Color32, right: bool) {
+    const FADE_W: f32 = 36.0;
+    let (x0, x1) = if right { (rect.right() - FADE_W, rect.right()) } else { (rect.left() + FADE_W, rect.left()) };
+    let transparent = chrome.gamma_multiply(0.0);
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(egui::pos2(x0, rect.top()), transparent);
+    mesh.colored_vertex(egui::pos2(x1, rect.top()), chrome);
+    mesh.colored_vertex(egui::pos2(x1, rect.bottom()), chrome);
+    mesh.colored_vertex(egui::pos2(x0, rect.bottom()), transparent);
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(0, 2, 3);
+    ui.painter().add(egui::Shape::mesh(mesh));
+    // Seta › (ou ‹) centrada na borda, em dois traços.
+    let cx = if right { rect.right() - 10.0 } else { rect.left() + 10.0 };
+    let cy = rect.center().y;
+    let dir = if right { 1.0 } else { -1.0 };
+    let stroke = egui::Stroke::new(2.0, ink);
+    ui.painter().line_segment([egui::pos2(cx - 3.0 * dir, cy - 6.0), egui::pos2(cx + 3.0 * dir, cy)], stroke);
+    ui.painter().line_segment([egui::pos2(cx + 3.0 * dir, cy), egui::pos2(cx - 3.0 * dir, cy + 6.0)], stroke);
 }
 
 /// Barra inferior rotulada do retrato (Lightforge): os MESMOS itens da tira
@@ -132,14 +163,14 @@ pub(crate) fn show_bottom(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         ("keywords", Icon::Tag, "Keywords", Some(Panel::Tools), Some(RightPanel::Keywords), "panel.keywords"),
         ("info", Icon::Info, "Info", Some(Panel::Tools), Some(RightPanel::Info), "panel.info"),
     ];
-    egui::ScrollArea::horizontal()
+    // A largura útil é a da barra (a área rolável mostra ela inteira);
+    // dentro da rolagem, `available_width` seria a do conteúdo todo.
+    let item_w = bottom_nav_item_width(rect.width());
+    let scrolled = egui::ScrollArea::horizontal()
         .id_salt("lightforge-bottom-nav-scroll")
         .auto_shrink([false, false])
         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
         .show(&mut child, |ui| {
-            // A largura útil é a da barra (a área rolável mostra ela inteira);
-            // dentro da rolagem, `available_width` seria a do conteúdo todo.
-            let item_w = bottom_nav_item_width(rect.width());
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 for (id, icon, label, panel, right, command) in items {
@@ -219,6 +250,17 @@ pub(crate) fn show_bottom(app: &mut LightcraftApp, ui: &mut egui::Ui) {
                 }
             });
         });
+    // Item fora da tela de um lado = fade + seta daquele lado. Sem item
+    // fatiado na borda: em 411dp os seis primeiros cabem exatos e a seta
+    // avisa que Olhos/Versões/… estão rolando para a direita.
+    let content_w = items.len() as f32 * item_w;
+    let offset = scrolled.state.clamped_offset().x;
+    if offset > 1.0 {
+        paint_nav_scroll_hint(ui, rect, t.chrome, t.icon, false);
+    }
+    if offset < content_w - rect.width() - 1.0 {
+        paint_nav_scroll_hint(ui, rect, t.chrome, t.icon, true);
+    }
 }
 
 pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
@@ -434,14 +476,15 @@ mod tests {
     use crate::Services;
     use crate::headless::HeadlessView;
 
-    /// Em 411dp (Galaxy A32) os seis primeiros itens da barra inferior cabem
-    /// inteiros e o sétimo espia na borda, sinalizando a rolagem; com 72dp
-    /// fixos, Máscara e Olhos ficavam cortados fora da tela.
+    /// Em 411dp (Galaxy A32) os seis primeiros itens da barra inferior
+    /// dividem a barra exata — nenhum cortado na borda direita — e o sétimo
+    /// fica inteiro fora da tela (o fade + seta avisa que rola). A espiada
+    /// de antes lia como corte feio ("Olho…" fatiado, v7).
     #[test]
-    fn bottom_nav_fits_six_items_with_a_peek_at_411dp() {
+    fn bottom_nav_fits_six_items_exactly_at_411dp() {
         let item = bottom_nav_item_width(411.0);
-        assert!(6.0 * item <= 411.0, "seis itens cabem: {item}");
-        assert!(6.0 * item < 411.0 && 7.0 * item > 411.0, "o sétimo espia: {item}");
+        assert!((6.0 * item - 411.0).abs() < 0.01, "seis itens exatos: {item}");
+        assert_eq!(bottom_nav_item_width(360.0), 60.0);
         assert_eq!(bottom_nav_item_width(1024.0), 72.0, "onde cabe, o item é o de sempre");
         assert_eq!(bottom_nav_item_width(320.0), 56.0, "o piso mantém o alvo de toque");
 
@@ -455,9 +498,9 @@ mod tests {
         }
         let rect = |id: &str| widgets.iter().find(|(w, _)| w == id).unwrap_or_else(|| panic!("{id} not registered")).1;
         let masking = rect("bottomnav:masking");
-        assert!(masking.left() >= 0.0 && masking.right() <= 411.0, "Máscara inteira na tela: {masking:?}");
+        assert!(masking.left() >= 0.0 && masking.right() <= 411.0 + 0.01, "Máscara inteira na tela: {masking:?}");
         let redeye = rect("bottomnav:redeye");
-        assert!(redeye.left() < 411.0 && redeye.right() > 411.0, "Olhos espiando na borda: {redeye:?}");
+        assert!(redeye.left() >= 411.0 - 0.01, "Olhos inteiro fora da tela, sem fatia na borda: {redeye:?}");
     }
 
     #[test]

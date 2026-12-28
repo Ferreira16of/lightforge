@@ -322,7 +322,10 @@ pub fn importar_agora(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::biblioteca::{importar_leitor, listar_originais};
+    use crate::biblioteca::{
+        RelatorioImportacao, analisar_uri, importar_arquivo_temporario, importar_leitor,
+        listar_originais, nome_temporario_unico,
+    };
     use std::io::Cursor;
 
     /// PNG real 24×16 (decodificável pelo engine), duas cores = dois hashes.
@@ -380,6 +383,65 @@ mod tests {
         let mut s2 = sessao();
         assert_eq!(abrir_biblioteca(&mut s2, &dir).unwrap(), 2);
         assert_eq!(s2.visible().len(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Cadeia inteira do picker, sem aparelho: URIs do seletor ->
+    /// `copiarUri` do Java simulado (bytes num tmp `chegada-*.part` +
+    /// nome/mime) -> copy-in por hash -> relatório -> catálogo/grade.
+    /// É o caminho que a v7 quebrou na fronteira JNI (o retorno do
+    /// picker nunca entrava no Rust); aqui fica provado que, entrando,
+    /// a foto aparece na grade — e escolher a mesma de novo não duplica.
+    #[test]
+    fn picker_copy_in_e_grade_ponta_a_ponta() {
+        let dir = dir_teste("picker-grade");
+        // O que o Java entrega ao nativeSeletorResultado: URIs content://.
+        let escolhidas = [
+            ("content://media/external/images/media/101", "IMG_101.png", PNG_A),
+            ("content://media/external/images/media/102", "IMG_102.png", PNG_B),
+        ];
+        let mut relatorio = RelatorioImportacao::default();
+        for (uri, nome, bytes) in escolhidas {
+            // Espelho de importar_uma (ponte_android.rs) sem o JNI.
+            analisar_uri(uri).unwrap();
+            let tmp = dir.join("tmp").join(nome_temporario_unico("chegada", "part"));
+            std::fs::create_dir_all(tmp.parent().unwrap()).unwrap();
+            std::fs::write(&tmp, bytes).unwrap(); // copiarUri "ok"
+            relatorio.registrar(importar_arquivo_temporario(
+                &dir,
+                &tmp,
+                nome,
+                Some("image/png"),
+            ));
+            assert!(!tmp.exists(), "tmp do picker foi movido, não copiado");
+        }
+        assert_eq!(relatorio.importadas.len(), 2, "{}", relatorio.resumo());
+        assert!(relatorio.falhas.is_empty(), "{}", relatorio.resumo());
+        assert!(
+            relatorio.resumo().contains("2 fotos importadas"),
+            "{}",
+            relatorio.resumo()
+        );
+
+        // FotosCopiadas -> host -> catálogo: as duas na grade.
+        let mut s = sessao();
+        assert_eq!(abrir_biblioteca(&mut s, &dir).unwrap(), 0);
+        let caminhos: Vec<PathBuf> =
+            relatorio.importadas.iter().map(|f| f.caminho.clone()).collect();
+        let resumo = importar_agora(&mut s, &caminhos).unwrap();
+        assert_eq!(resumo.importadas, 2, "{resumo:?}");
+        assert_eq!(s.visible().len(), 2, "picker -> grade: as duas visíveis");
+
+        // Escolher a mesma foto no picker de novo: duplicada no copy-in,
+        // grade continua com 2 (nenhuma cópia nem entrada nova).
+        let tmp = dir.join("tmp").join(nome_temporario_unico("chegada", "part"));
+        std::fs::write(&tmp, PNG_A).unwrap();
+        let de_novo =
+            importar_arquivo_temporario(&dir, &tmp, "IMG_101.png", Some("image/png")).unwrap();
+        assert!(de_novo.duplicada);
+        let resumo = importar_agora(&mut s, &[de_novo.caminho]).unwrap();
+        assert_eq!(resumo.importadas, 0, "{resumo:?}");
+        assert_eq!(s.visible().len(), 2);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

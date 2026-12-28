@@ -20,7 +20,7 @@ export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$LLVM/aarch64-linux-android${A
 export CC_aarch64_linux_android="$LLVM/aarch64-linux-android${API}-clang"
 export CXX_aarch64_linux_android="$LLVM/aarch64-linux-android${API}-clang++"
 export AR_aarch64_linux_android="$LLVM/llvm-ar"
-export RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-Wl,-z,max-page-size=16384"
+export RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-Wl,-z,max-page-size=16384 -C force-unwind-tables=no -C link-arg=-Wl,--no-eh-frame-hdr"
 
 cd "$REPO"
 if [ "$MODE" = "release" ]; then

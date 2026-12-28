@@ -275,6 +275,13 @@ struct LightforgeApp {
     /// Quantos lotes de toque ainda vão pro log (evidência do aparelho
     /// real sem inundar o arquivo: os primeiros toques contam a história).
     toque_log_restante: u32,
+    /// Marcador "tour visto" no sandbox. O host Android nao carrega/salva
+    /// o ui.json do desktop, entao sem isto `seen_version` nascia None em
+    /// toda abertura e o Bem-vindo (com o veu cinza do dialogo) voltava
+    /// SEMPRE — a tela escurecida do A32 na v7. Lido na abertura, gravado
+    /// quando a UI registra que o dialogo foi apresentado.
+    tour_marcador: Option<std::path::PathBuf>,
+    tour_gravado: bool,
 }
 
 impl LightforgeApp {
@@ -314,6 +321,24 @@ impl LightforgeApp {
             lightcraft_ui_egui::Services::default(),
         );
         app.ui.language = lightcraft_ui_egui::i18n::Locale::PtBr;
+        // Biblioteca vazia abre na GRADE (estado vazio original único, com
+        // Importar fotos), igual ao desktop/snapshot. Sem isto o host abria
+        // no Detail: estado vazio no topo + filmstrip "No photos" + folha
+        // Ferramentas vazia embaixo — a mesma mensagem três vezes (A32, v7).
+        // Com fotos no catalogo, nada muda; a reconciliacao da fila, se
+        // trouxer foto, ja poe a grade em foco ao terminar.
+        lightcraft_ui_egui::panels::empty_library::open_on_empty_library(&mut app);
+        // Tour visto: sem ui.json no Android, o marcador no sandbox e o
+        // que impede o Bem-vindo + veu de voltar em toda abertura (v7).
+        let tour_marcador = dir_biblioteca.as_ref().map(|dir| dir.join("tour-visto.txt"));
+        let mut tour_gravado = false;
+        if let Some(marcador) = &tour_marcador
+            && let Ok(visto) = std::fs::read_to_string(marcador)
+            && !visto.trim().is_empty()
+        {
+            app.ui.seen_version = Some(visto.trim().to_string());
+            tour_gravado = true;
+        }
         Self {
             app,
             mensagens,
@@ -330,6 +355,8 @@ impl LightforgeApp {
             erro_fatal: None,
             dedo_primario: None,
             toque_log_restante: 40,
+            tour_marcador,
+            tour_gravado,
         }
     }
 
@@ -530,8 +557,20 @@ impl eframe::App for LightforgeApp {
                 self.app.ui.view = lightcraft_ui_egui::state::ViewMode::PhotoGrid;
             }
         }
-        // Import/export rodam em thread separada e avisam pela fila.
-        ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
+        // Poll da fila da ponte/catalogo: rapido SO com trabalho pendente.
+        // O request_repaint_after(250ms) incondicional redesenhava e
+        // apresentava a surface wgpu 4x/s mesmo parado — em GPU fraca
+        // (Mali do A32) cada present ocioso sob a janela da barra Java e
+        // um candidato a flicker/veu piscando (v7). Parado, um heartbeat
+        // lento basta: evento da ponte (picker/share) chega junto com
+        // resume/foco, que ja gera frame; o heartbeat so limita o atraso
+        // de um evento solto a ~2s. Animacao/evento da UI original pede
+        // repaint por conta propria, como no desktop.
+        let trabalho_pendente =
+            self.importacao.is_some() || !self.fila_catalogo.is_empty() || !self.ui_apareceu;
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(
+            if trabalho_pendente { 250 } else { 2_000 },
+        ));
         // Erro fatal capturado: tela de erro pt-BR no lugar da UI, com
         // caminho de volta. Nunca preto, nunca crash em laço.
         if let Some(erro) = self.erro_fatal.clone() {
@@ -588,6 +627,19 @@ impl eframe::App for LightforgeApp {
                 return;
             }
         }
+        // Tour apresentado nesta abertura: grava o marcador pra proxima
+        // abertura nao trazer o Bem-vindo + veu de novo (sem ui.json aqui).
+        if !self.tour_gravado
+            && let (Some(marcador), Some(visto)) = (&self.tour_marcador, &self.app.ui.seen_version)
+        {
+            match std::fs::write(marcador, visto) {
+                Ok(()) => self.tour_gravado = true,
+                Err(erro) => {
+                    log::warn!("Nao gravei o marcador do tour ({erro}); ele pode voltar na proxima abertura.");
+                    self.tour_gravado = true; // nao tentar de novo a cada frame
+                }
+            }
+        }
         // Vigia de tela vazia: enquanto a UI original não desenhou nada,
         // o host mostra o que está acontecendo. Passados 8 segundos sem
         // UI, vira erro acionável em pt-BR com o diagnóstico — tela preta
@@ -639,8 +691,10 @@ impl eframe::App for LightforgeApp {
         }
         // Botoes Importar + camera manual (56dp), canto inferior direito
         // acima da barra de abas, nos mesmos lugares/tamanhos da barra
-        // Java (que cobre os dois quando a janela dela mostra: mesmos
-        // rotulos, mesmas acoes, nada duplica). Sem a barra Java — ou com
+        // Java (que cobre os dois quando a janela dela mostra: fundo
+        // OPACO e mais larga/alta que os dois juntos, mesmos rotulos e
+        // acoes — nada duplica nem aparece fantasma atraves dela; v7
+        // tinha fundo translucido e o duplicado vazava). Sem a barra Java — ou com
         // o egui vivo e ela nao — importar continua alcancavel aqui:
         // Importar abre o photo picker pela ponte, Camera abre a
         // CameraManualActivity (Camera2/DNG, fallback JPEG honesto). A UI

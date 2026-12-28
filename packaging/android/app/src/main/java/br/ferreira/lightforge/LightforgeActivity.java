@@ -77,6 +77,36 @@ import java.util.concurrent.atomic.AtomicReference;
  * MediaStore sem permissão. Nada de READ_MEDIA_IMAGES.
  */
 public class LightforgeActivity extends NativeActivity {
+    // A ponte Java -> Rust SÓ liga se ESTA classe carregar a biblioteca.
+    // O NativeActivity do framework abre o .so por caminho (dlopen no
+    // loadNativeCode dele) só para achar o ANativeActivity_onCreate — isso
+    // NÃO registra a biblioteca no classloader do app, então os métodos
+    // `native` declarados aqui embaixo não resolviam símbolo nenhum e toda
+    // chamada Java -> Rust morria com UnsatisfiedLinkError antes de entrar
+    // no Rust (Galaxy A32, v7: egui e botão laranja vivos, picker abria, e
+    // o retorno caía no diálogo "a parte interna não respondeu"). O
+    // loadLibrary abaixo roda na inicialização da classe, antes do
+    // onCreate, associa o mesmo .so ao classloader do app e dispara o
+    // JNI_OnLoad do Rust, que ainda registra os callbacks via
+    // RegisterNatives (ponte_android.rs). Sem esta linha, importar,
+    // compartilhar, backup e câmera nunca chegam ao Rust.
+    private static final boolean PONTE_CARREGADA = carregarPonteNativa();
+
+    private static boolean carregarPonteNativa() {
+        try {
+            System.loadLibrary("lightcraft_android");
+            Log.i("Lightforge", "ponte nativa carregada (lightcraft_android)");
+            return true;
+        } catch (UnsatisfiedLinkError | RuntimeException e) {
+            // Não derruba a inicialização da classe: o egui ainda pode
+            // abrir pelo caminho do framework, e cada chamada à ponte vai
+            // mostrar o erro certo (biblioteca não carregou), com o stack
+            // inteiro aqui no log — nunca mais diagnóstico cego.
+            Log.e("Lightforge", "ponte nativa NÃO carregou (lightcraft_android)", e);
+            return false;
+        }
+    }
+
     private static final int PEDIDO_SELETOR = 4101;
     private static final int PEDIDO_PERMISSAO_GALERIA = 4102;
     private static final int PEDIDO_BACKUP = 4103;
@@ -361,7 +391,10 @@ public class LightforgeActivity extends NativeActivity {
             barra.setClickable(false);
             barra.setFocusable(false);
             GradientDrawable fundo = new GradientDrawable();
-            fundo.setColor(0xE617130E); // carvão da marca, quase opaco
+            // Opaco de verdade: os botões egui de reserva moram logo abaixo
+            // (mesmo canto, host.rs) e com fundo translúcido o fantasma deles
+            // aparecia através da barra — duplicado piscando no A32 (v7).
+            fundo.setColor(0xFF17130E); // carvão da marca, opaco
             fundo.setCornerRadius(dp(20));
             fundo.setStroke(dp(1), 0xFF3A2E22);
             barra.setBackground(fundo);
@@ -392,10 +425,19 @@ public class LightforgeActivity extends NativeActivity {
             Window janelaAndroid = janela.getWindow();
             if (janelaAndroid != null) {
                 janelaAndroid.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-                janelaAndroid.setDimAmount(0f); // sem véu: o egui continua visível
+                // Sem véu nenhum: setDimAmount(0) sozinho não basta — se o
+                // tema do Dialog ligar FLAG_DIM_BEHIND, o WindowManager
+                // desenha a camada de escurecimento atrás da janela (o véu
+                // cinza do A32 na v7). Limpa a flag E zera a quantidade.
+                janelaAndroid.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+                janelaAndroid.setDimAmount(0f);
                 janelaAndroid.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                         | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
-                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN);
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                        // Camada acelerada: compor a barra em software sobre a
+                        // surface Vulkan do egui é caminho de flicker em GPU
+                        // fraca (Mali do A32).
+                        | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED);
                 WindowManager.LayoutParams params = janelaAndroid.getAttributes();
                 params.width = ViewGroup.LayoutParams.WRAP_CONTENT;
                 params.height = ViewGroup.LayoutParams.WRAP_CONTENT;
@@ -404,6 +446,12 @@ public class LightforgeActivity extends NativeActivity {
                 params.gravity = Gravity.BOTTOM | Gravity.RIGHT;
                 params.x = dp(12);
                 params.y = dp(76) + alturaBarraNavegacao();
+                // Sem animação de janela: o fade/scale padrão de Dialog é
+                // outra fonte de véu piscando ao mostrar a barra.
+                params.windowAnimations = 0;
+                // E sem dim herdado do tema nos atributos finais também.
+                params.dimAmount = 0f;
+                params.flags &= ~WindowManager.LayoutParams.FLAG_DIM_BEHIND;
                 janelaAndroid.setAttributes(params);
             }
             barraSeguranca = janela;
@@ -414,10 +462,15 @@ public class LightforgeActivity extends NativeActivity {
         }
     }
 
-    /** Mostra a barra (onResume/onWindowFocusChanged); remontar se preciso. */
+    /**
+     * Mostra a barra UMA vez (onResume/onWindowFocusChanged); remontar se
+     * preciso. Já mostrando, é no-op: show/dismiss repetido a cada
+     * pause/resume/foco é o ciclo que fazia o véu piscar no A32 (v7) —
+     * cada show() recria a camada da janela sobre a surface do egui.
+     */
     private void mostrarBarraSeguranca() {
         instalarBarraSeguranca();
-        if (barraSeguranca == null || barraSeguranca.isShowing()
+        if (barraSeguranca == null || barraSeguranca.isShowing() || !retomada
                 || isFinishing() || isDestroyed()) {
             return;
         }
@@ -431,7 +484,13 @@ public class LightforgeActivity extends NativeActivity {
         }
     }
 
-    /** Esconde a barra ao sair de cena (picker/câmera/fundo não a herdam). */
+    /**
+     * Dispensa a barra só na morte da Activity. Picker/câmera/fundo NÃO
+     * herdam a barra: a janela dela pertence a esta Activity, então outra
+     * Activity por cima (picker, câmera) ou o app em fundo já a tiram de
+     * cena sem dismiss — e voltar não precisa de show() novo. Era esse
+     * dismiss/show a cada pause/resume que piscava o véu no A32 (v7).
+     */
     private void esconderBarraSeguranca() {
         if (barraSeguranca != null && barraSeguranca.isShowing()) {
             try {
@@ -529,22 +588,58 @@ public class LightforgeActivity extends NativeActivity {
         });
     }
 
+    // Falha da ponte Java -> Rust: SEMPRE com a exceção real no log
+    // (Log.e + stack) e mensagem ao usuário que distingue as causas —
+    // biblioteca não carregou na abertura, símbolo nativo ausente nesta
+    // versão, ou erro interno inesperado. O diálogo genérico de antes
+    // ("a parte interna não respondeu") escondeu um UnsatisfiedLinkError
+    // por uma versão inteira no aparelho real (v7); nunca mais.
+    private static void registrarFalhaPonte(String onde, Throwable e) {
+        Log.e("Lightforge", "ponte Java->Rust falhou em " + onde
+                + " (biblioteca carregada=" + PONTE_CARREGADA + ")", e);
+    }
+
+    private static String mensagemFalhaPonte(String acao, Throwable e) {
+        String detalhe = e.getClass().getSimpleName()
+                + (e.getMessage() == null ? "" : ": " + e.getMessage());
+        if (detalhe.length() > 220) {
+            detalhe = detalhe.substring(0, 220) + "…";
+        }
+        if (!PONTE_CARREGADA) {
+            return "Não consegui " + acao + ": a biblioteca interna do "
+                    + "Lightforge não carregou na abertura do app, então nada "
+                    + "foi guardado. Reinstale o app por cima (sem apagar os "
+                    + "dados) e tente de novo. Detalhe: " + detalhe;
+        }
+        if (e instanceof UnsatisfiedLinkError) {
+            return "Não consegui " + acao + ": esta versão do Lightforge "
+                    + "está com a ponte interna quebrada (símbolo nativo "
+                    + "ausente), então nada foi guardado. Instale a versão "
+                    + "mais nova por cima, sem apagar os dados. Detalhe: "
+                    + detalhe;
+        }
+        return "Não consegui " + acao + " por um erro interno inesperado, "
+                + "então nada foi guardado. Feche e abra o app de novo e "
+                + "tente outra vez. Detalhe: " + detalhe;
+    }
+
     // Chamadas nativas que não podem derrubar a Activity se o símbolo da
     // ponte sumir (versão desencontrada): o usuário vê o aviso em pt-BR e
     // a barra continua viva, em vez de crash ao voltar do picker/share.
+    // O aviso já foi dado por quem chamou; aqui fica o registro no log.
     private void avisarNativoSeguro(String codigo, String detalhe) {
         try {
             nativeMensagem(codigo, detalhe);
-        } catch (UnsatisfiedLinkError | RuntimeException ignorado) {
-            // O toast/dialogo Java já contou o que houve.
+        } catch (UnsatisfiedLinkError | RuntimeException e) {
+            registrarFalhaPonte("nativeMensagem(" + codigo + ")", e);
         }
     }
 
     private void avisarCameraSeguro(String[] caminhos, String codigo, String detalhe) {
         try {
             nativeCameraResultado(caminhos, codigo, detalhe);
-        } catch (UnsatisfiedLinkError | RuntimeException ignorado) {
-            // O toast Java já contou o que houve.
+        } catch (UnsatisfiedLinkError | RuntimeException e) {
+            registrarFalhaPonte("nativeCameraResultado(" + codigo + ")", e);
         }
     }
 
@@ -582,7 +677,9 @@ public class LightforgeActivity extends NativeActivity {
     @Override
     protected void onPause() {
         retomada = false;
-        esconderBarraSeguranca(); // picker/câmera/fundo não herdam a barra
+        // A barra NÃO é dispensada aqui: a janela dela é desta Activity e
+        // sai de cena sozinha sob picker/câmera/fundo. Dismiss+show a cada
+        // pause/resume recriava a camada sobre a surface e piscava (v7).
         super.onPause();
     }
 
@@ -674,9 +771,9 @@ public class LightforgeActivity extends NativeActivity {
         try {
             nativeIntent(acao, intent.getType(), uris.toArray(new String[0]));
         } catch (UnsatisfiedLinkError | RuntimeException e) {
-            mostrarToast("Não consegui importar agora: a parte interna do "
-                    + "Lightforge não respondeu. Feche e abra o app de novo e "
-                    + "toque em Importar fotos.", true);
+            registrarFalhaPonte("nativeIntent(" + acao + ")", e);
+            mostrarToast(mensagemFalhaPonte("importar a foto compartilhada", e)
+                    + " Depois, toque em Importar fotos.", true);
         }
     }
 
@@ -729,8 +826,8 @@ public class LightforgeActivity extends NativeActivity {
                     nativeBackupResultado(dados.getData().toString(), false);
                 }
             } catch (UnsatisfiedLinkError | RuntimeException e) {
-                mostrarToast("Não consegui restaurar o backup agora: a parte "
-                        + "interna do Lightforge não respondeu. Feche e abra o app de novo.", true);
+                registrarFalhaPonte("nativeBackupResultado", e);
+                mostrarToast(mensagemFalhaPonte("restaurar o backup", e), true);
             }
             return;
         }
@@ -743,8 +840,11 @@ public class LightforgeActivity extends NativeActivity {
             mostrarToast("Importação cancelada — nenhuma foto foi escolhida.", false);
             try {
                 nativeSeletorResultado(new String[0], true);
-            } catch (UnsatisfiedLinkError | RuntimeException ignorado) {
-                // Cancelamento já avisado no toast; nada a importar.
+            } catch (UnsatisfiedLinkError | RuntimeException e) {
+                // Cancelamento já avisado no toast; nada a importar. Mas se
+                // nem o cancelamento atravessa, a ponte está quebrada e o
+                // próximo import vai falhar igual: fica no log.
+                registrarFalhaPonte("nativeSeletorResultado(cancelado)", e);
             }
             return;
         }
@@ -780,10 +880,9 @@ public class LightforgeActivity extends NativeActivity {
         try {
             nativeSeletorResultado(uris.toArray(new String[0]), false);
         } catch (UnsatisfiedLinkError | RuntimeException e) {
-            mostrarResultadoImportacao("Não consegui importar agora: a parte "
-                    + "interna do Lightforge não respondeu, então nenhuma foto "
-                    + "foi guardada. Feche e abra o app de novo e toque em "
-                    + "Importar fotos.");
+            registrarFalhaPonte("nativeSeletorResultado(" + uris.size() + " fotos)", e);
+            mostrarResultadoImportacao(mensagemFalhaPonte("importar agora", e)
+                    + " Depois, toque em Importar fotos.");
         }
     }
 

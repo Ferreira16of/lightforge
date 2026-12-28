@@ -34,7 +34,7 @@ libc = { workspace = true }
 lightcraft-codecs = { workspace = true, default-features = false, features = ["parallel"] } # v1 sem jxl/avif/psd
 lightcraft-raster = { workspace = true }
 # Um renderizador so: wgpu/Vulkan (fallback CPU no pipeline de foto).
-eframe = { workspace = true, features = ["default_fonts", "wgpu", "android-native-activity"] }
+eframe = { workspace = true, features = ["wgpu", "android-native-activity"] }
 egui = { workspace = true }
 lightcraft-ui-egui = { workspace = true }
 android-activity = { version = "0.6", features = ["native-activity"] }

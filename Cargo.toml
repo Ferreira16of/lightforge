@@ -68,7 +68,7 @@ lightcraft-color = { path = "crates/color" }
 lightcraft-raster = { path = "crates/raster" }
 # TIFF/IFD: the shared reader and writer (moved from crates/tiff; craft-libs#783).
 craft-tiff = { git = "https://github.com/storytold/craft-libs", rev = "ef61dfcc77558e2c2caea9664c19b35c31a54456" }
-craft-raw = { git = "https://github.com/storytold/craft-libs", rev = "ef61dfcc77558e2c2caea9664c19b35c31a54456" }
+craft-raw = { git = "https://github.com/storytold/craft-libs", rev = "ef61dfcc77558e2c2caea9664c19b35c31a54456", default-features = false, features = ["dng", "crw", "hasselblad", "mrw", "erf", "mef", "kodak", "pef", "srw", "cr2", "nef", "rw2", "raf", "orf", "arw", "cr3"] }
 lightcraft-raw = { path = "crates/raw" }
 lightcraft-codecs = { path = "crates/codecs" }
 lightcraft-meta = { path = "crates/meta" }
@@ -327,24 +327,8 @@ lto = "fat"
 codegen-units = 4
 strip = true
 panic = "abort"
-opt-level = "s"
+opt-level = "z"
 
-[profile.android.package]
-lightcraft-pipeline = { opt-level = 3 }
-lightcraft-raster = { opt-level = 3 }
-lightcraft-color = { opt-level = 3 }
-lightcraft-develop = { opt-level = 3 }
-lightcraft-geom = { opt-level = 3 }
-lightcraft-raw = { opt-level = 3 }
-craft-raw = { opt-level = 3 }
-lightcraft-codecs = { opt-level = 3 }
-lightcraft-scenes = { opt-level = 3 }
-lightcraft-preview = { opt-level = 3 }
-zune-jpeg = { opt-level = 3 }
-zune-core = { opt-level = 3 }
-jpeg-encoder = { opt-level = 3 }
-png = { opt-level = 3 }
-miniz_oxide = { opt-level = 3 }
 
 # Keep the complete egui family and native event bridge on reviewed fork commits.
 [patch.crates-io]

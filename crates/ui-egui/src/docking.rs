@@ -1710,10 +1710,16 @@ pub(crate) fn set_mobile_panel(ctx: &egui::Context, panel: Option<Panel>) {
     ctx.data_mut(|d| d.insert_temp(mobile_panel_key(), panel));
 }
 
-/// O painel que a folha mostra agora: o escolhido na barra inferior, senão
+/// O painel que a barra inferior marca como atual: o escolhido nela, senão
 /// Ferramentas (Editar/Recortar/…) se aberta, senão Predefinições, senão
 /// Biblioteca; na grade, Biblioteca primeiro (é onde a grade mora).
+/// Biblioteca vazia marca Biblioteca: o canvas é o estado vazio único
+/// (`empty_library`) e a folha some (ver [`sheet_panel`]) — marcar Editar
+/// com a folha Ferramentas vazia embaixo era a duplicação do A32 (v7).
 pub(crate) fn mobile_panel(app: &crate::LightcraftApp, ctx: &egui::Context) -> Option<Panel> {
+    if crate::panels::empty_library::shown(&app.session) {
+        return Some(Panel::Library);
+    }
     if let Some(chosen) = ctx.data(|d| d.get_temp::<Option<Panel>>(mobile_panel_key())).flatten() {
         return Some(chosen);
     }
@@ -1730,6 +1736,39 @@ pub(crate) fn mobile_panel(app: &crate::LightcraftApp, ctx: &egui::Context) -> O
     } else {
         None
     }
+}
+
+/// O painel que a folha/painel lateral realmente desenha, ou `None` para o
+/// canvas ocupar a largura/altura toda. Dois casos escondem a folha na
+/// janela estreita, porque ela só repetiria a mensagem do canvas:
+///
+/// - Biblioteca vazia (`empty_library` no canvas): um estado vazio só, com
+///   Importar fotos. Sem folha Biblioteca/Ferramentas embaixo dizendo
+///   "Ainda não há fotos" de novo (A32, v7: três mensagens iguais).
+/// - Ferramentas sem foto selecionada: Editar/Recortar/Remover/Máscara/
+///   Olhos/Versões/Histórico sem foto são só "Nenhuma foto selecionada".
+///   Palavras-chave, Informações e Rajadas têm conteúdo sem seleção e
+///   continuam abrindo. Biblioteca/Predefinições também (conteúdo real).
+///
+/// A escolha guardada na barra inferior não é apagada: importou/selecionou
+/// uma foto, a folha volta como estava.
+fn sheet_panel(
+    panel: Option<Panel>,
+    empty_library_shown: bool,
+    has_active_photo: bool,
+    right: crate::state::RightPanel,
+) -> Option<Panel> {
+    use crate::state::RightPanel;
+    if empty_library_shown {
+        return None;
+    }
+    if panel == Some(Panel::Tools)
+        && !has_active_photo
+        && !matches!(right, RightPanel::Keywords | RightPanel::Info | RightPanel::Bursts)
+    {
+        return None;
+    }
+    panel
 }
 
 fn sheet_state(ctx: &egui::Context) -> crate::mobile_layout::SheetState {
@@ -1767,7 +1806,14 @@ fn responsive_workspace(app: &crate::LightcraftApp, ui: &egui::Ui) -> Option<(Wo
     use crate::mobile_layout::FormFactor;
     let plan = crate::mobile_shell::plan_for(ui.ctx());
     let body = ui.available_rect_before_wrap();
-    let panel = mobile_panel(app, ui.ctx());
+    // Folha só com conteúdo: biblioteca vazia e Ferramentas sem foto
+    // deixam o canvas único em largura total (ver `sheet_panel`).
+    let panel = sheet_panel(
+        mobile_panel(app, ui.ctx()),
+        crate::panels::empty_library::shown(&app.session),
+        app.session.active().is_some(),
+        app.ui.right,
+    );
     let (root, sheet_top) = match (plan.bottom_sheet, plan.form_factor, panel) {
         (Some(sheet), _, Some(panel)) => {
             let grid = matches!(app.ui.view, crate::state::ViewMode::PhotoGrid | crate::state::ViewMode::SquareGrid);
@@ -2156,6 +2202,37 @@ mod tests {
         app.ui.left_width = 333.0;
         app.ui.right_width = 410.0;
         app
+    }
+
+    /// Biblioteca vazia na janela estreita: canvas único, sem folha repetindo
+    /// "Ainda não há fotos" (A32 v7). Ferramentas sem foto idem; painéis com
+    /// conteúdo sem seleção continuam abrindo.
+    #[test]
+    fn empty_library_and_photoless_tools_hide_the_sheet() {
+        use crate::state::RightPanel;
+        for panel in [Panel::Library, Panel::Tools, Panel::Presets] {
+            assert_eq!(sheet_panel(Some(panel), true, false, RightPanel::Edit), None, "{panel:?} com biblioteca vazia");
+        }
+        let photoless = [
+            RightPanel::Edit,
+            RightPanel::Crop,
+            RightPanel::Remove,
+            RightPanel::Masking,
+            RightPanel::RedEye,
+            RightPanel::Versions,
+            RightPanel::Activity,
+        ];
+        for right in photoless {
+            assert_eq!(sheet_panel(Some(Panel::Tools), false, false, right), None, "Ferramentas sem foto: {right:?}");
+        }
+        for right in [RightPanel::Keywords, RightPanel::Info, RightPanel::Bursts] {
+            assert_eq!(sheet_panel(Some(Panel::Tools), false, false, right), Some(Panel::Tools), "conteúdo sem foto: {right:?}");
+        }
+        // Com foto, Ferramentas abre; Biblioteca/Predefinições sem foto também.
+        assert_eq!(sheet_panel(Some(Panel::Tools), false, true, RightPanel::Edit), Some(Panel::Tools));
+        assert_eq!(sheet_panel(Some(Panel::Library), false, false, RightPanel::Edit), Some(Panel::Library));
+        assert_eq!(sheet_panel(Some(Panel::Presets), false, false, RightPanel::Edit), Some(Panel::Presets));
+        assert_eq!(sheet_panel(None, false, false, RightPanel::Edit), None);
     }
 
     fn tools_split(axis: Axis, size: SplitSize, first: bool) -> Workspace {
