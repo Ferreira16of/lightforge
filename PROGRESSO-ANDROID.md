@@ -166,3 +166,11 @@ Código: `lightcraft/` (clone raso, commit `d7516bd`).
   sincronizado, pt-BR erros varrido. NÃO provado: Gradle daemon morre na
   VM (até projeto vazio) e cargo check travou no lock — falta rodar
   copiarLicencas + check host/Android quando fila aliviar.
+- Export social/fotolivro/sync fechado 2026-12-27 22:37 -03: cargo check
+  engine passou, 12/12 testes. Export Instagram/Stories/WhatsApp/
+  revelação/A4 share-safe (corrigido GPS herdado do desktop). Fotolivro
+  protótipo geometria/sangria/lombada/prova PDF (não é arquivo gráfica:
+  sem TrimBox/CMYK/UI). Sync PC degrau 1 protótipo lease um-escritor +
+  manifesto por conteúdo. Câmera DNG viável frente própria; máscara IA
+  leve só com licença/runtime/medição. Doc em docs/lightforge-export-
+  fotolivro-sync-camera.md.
