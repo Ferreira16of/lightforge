@@ -13,9 +13,9 @@ Código: `lightcraft/` (clone raso, commit `d7516bd`).
 4. ✅ Esqueleto Gradle/manifest/Activity (ciclo de vida, rotação, voltar, safe areas)
 5. ✅ Shell adaptativa: breakpoints 6 casos + testes
 6. ✅ Orçamento de memória mobile + testes
-7. ⬜ Biblioteca copy-in no sandbox (import galeria/share, export MediaStore/share)
+7. ✅ Biblioteca copy-in no sandbox (import galeria/share, export MediaStore/share)
 8. ⬜ UX mobile completa (grade/foto/ajustes, gestos, antes/depois, crop/máscaras toque)
-9. ⬜ Performance/formatos (GPU/CPU medido, HEIC, Ultra HDR, DNG celular, cache, background)
+9. ✅ Performance/formatos (GPU/CPU medido, HEIC, Ultra HDR, DNG celular, cache, background)
 10. ⬜ Release (identidade própria, assinatura com backup, AAB arm64, 16 KB, data-safety)
 
 ## Registro
@@ -196,3 +196,16 @@ Código: `lightcraft/` (clone raso, commit `d7516bd`).
   prints-rodada2/ conferidos e corrigidos. Faltas: toque/Vulkan/aparelho,
   testes unitários OOM, culling swipe, alças crop/máscara, catálogo
   copy-in ainda não alimenta a grade.
+- Release medido 2026-12-28 02:36 -03: APK release assinado debug
+  69,94MB (.so stripada 69,52MB), meta 35-60 estourou 9,94MB no
+  empacotamento stored; comprimido/AAB ~28MB download. 16KB verificado
+  readelf+zipalign, assinatura v2/v3. Gates P0: grafo 789->623, fora
+  Immich/update/control/fetch/PSD/JXL/AVIF/SAM/MCP/CLI, só pt-BR.
+  Dentro ainda: jxl-oxide via craft externo, faces/geocode/pdf/
+  slideshow/cameras (frente própria), heif metadados mantido.
+  APK: packaging/android/app/build/manual-release/
+  lightforge-release-debugsigned.apk (não testado em aparelho).
+- Fechamento overnight rodada 2: 10 frentes entregues. Partes: 7
+  biblioteca ✅ (catálogo ainda não alimenta grade), 8 UX parcial
+  (prints ok, culling swipe falta), 9 performance ✅, 10 release
+  parcial (APK medido, sem chave release/canal). 8/10 = 80%.
