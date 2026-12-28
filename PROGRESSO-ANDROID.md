@@ -143,3 +143,9 @@ Código: `lightcraft/` (clone raso, commit `d7516bd`).
   temporários colidem, backup RAM/sem limites, sucesso falso, import
   silencia falha parcial -> frente de endurecimento aberta. Frente
   licenças/marca bloqueada aguardando autorização explícita do Anthony.
+- Endurecimento biblioteca/JNI fechado 2026-12-27 21:06 -03: compartilhar
+  seguro fail-closed com re-encode e testes hostis, fila com trava única,
+  temporários únicos, backup streaming com limites/staging, sem sucesso
+  falso, import boas+falhas, P1 completo. Testes host 32/32, javac ok.
+  Check aarch64 da ponte NÃO rodou (fila de builds) — próximo passo.
+  RAW/HEIC/AVIF sem decode na rota recusam acionável (fail-closed).
