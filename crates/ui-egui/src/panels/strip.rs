@@ -50,6 +50,10 @@ fn centered_reservation(outer_width: f32, child_width: f32, frame: egui::Frame) 
 /// its neighbor. Its frame response can extend past the host; shell reservation must not
 /// confuse this consumed extent with the Panel's requested presentation width.
 pub(crate) fn shell_extent(ctx: &egui::Context) -> f32 {
+    // Paisagem de celular reserva o rail rotulado inteiro.
+    if crate::mobile_shell::phone_landscape(ctx) {
+        return LANDSCAPE_RAIL_W;
+    }
     let t = Tokens::get(ctx);
     let frame = frame_with_separator(panel_frame(&t), &ctx.global_style());
     centered_reservation(t.strip_w, t.strip_w, frame)
@@ -69,9 +73,18 @@ fn presentation_rect(mut slot: egui::Rect, width: f32, rtl: bool) -> egui::Rect 
 /// The outside edge stays fixed in both directions; only the inside clip grows to the same
 /// footprint the old declared-width slot supplied. The viewport still bounds every hit/paint.
 pub(crate) fn show_in_shell(app: &mut LightcraftApp, ui: &mut egui::Ui, rtl: bool) {
-    // Retrato Lightforge: a tira vira a barra inferior rotulada
-    // (`show_bottom`, desenhada pela shell); o rail lateral não desenha.
+    // Retrato: a tira vira a barra inferior rotulada (`show_bottom`,
+    // desenhada pela shell); o rail lateral não desenha.
     if crate::mobile_shell::bottom_nav(ui.ctx()) {
+        return;
+    }
+    // Paisagem de celular: rail rotulado com os mesmos seis destinos
+    // da barra inferior — nunca a tira muda de ícones do desktop.
+    if crate::mobile_shell::phone_landscape(ui.ctx()) {
+        let rect = presentation_rect(ui.max_rect(), LANDSCAPE_RAIL_W, rtl);
+        let mut child = ui.new_child(egui::UiBuilder::new().id_salt("lightforge-landscape-rail").max_rect(rect));
+        child.set_clip_rect(rect.intersect(ui.ctx().content_rect()));
+        show_landscape_rail(app, &mut child);
         return;
     }
     let width = Tokens::get(ui.ctx()).strip_w;
@@ -88,199 +101,324 @@ pub(crate) fn show_in_shell(app: &mut LightcraftApp, ui: &mut egui::Ui, rtl: boo
     show(app, &mut child);
 }
 
-/// Largura de um item da barra inferior para a largura útil dada. Em
-/// largura de celular (até 432dp) os seis primeiros itens (Biblioteca a
-/// Máscara) dividem a barra EXATA: nenhum item cortado na borda direita —
-/// o sétimo (Olhos) fica inteiro fora da tela e quem avisa que a barra
-/// rola é o fade + seta da borda (`paint_nav_scroll_hint`). A espiada de
-/// um quarto de item de antes lia como corte feio no A32 (v7: "Olho…"
-/// fatiado). Em 411dp dá 68,5dp por item; abaixo de 336dp o piso de 56dp
-/// mantém o alvo de toque e a barra rola mais (o fade cobre a espiada).
-/// Acima de 432dp vale o item de sempre, 72dp.
-fn bottom_nav_item_width(available: f32) -> f32 {
-    if available <= 432.0 {
-        (available / 6.0).clamp(56.0, 72.0)
-    } else {
-        72.0
+/// Um destino da navegação mobile: os mesmos painéis da tira original,
+/// com nome curto que cabe inteiro no item (nada de reticências).
+struct Destination {
+    id: &'static str,
+    icon: Icon,
+    /// Rótulo pintado (curto: "Estilos" em vez de "Predefinições").
+    label: &'static str,
+    /// Nome inteiro do painel, para acessibilidade e para a folha Mais.
+    full_label: &'static str,
+    panel: Option<Panel>,
+    right: Option<RightPanel>,
+    command: &'static str,
+}
+
+/// Os seis destinos fixos da navegação mobile (retrato embaixo,
+/// paisagem no rail rotulado): cabem inteiros em 360dp, sem rolar,
+/// sem item fatiado na borda e sem depender de hover. O resto das
+/// ferramentas mora na folha "Mais", em linhas grandes e nomeadas —
+/// a barra rolável de 12 itens da v11 escondia metade do app atrás
+/// de um gesto que ninguém descobria.
+const DESTINATIONS: [Destination; 6] = [
+    Destination { id: "library", icon: Icon::Photos, label: "Library", full_label: "Library", panel: Some(Panel::Library), right: None, command: "view.leftPanel" },
+    Destination { id: "presets", icon: Icon::Presets, label: "Styles", full_label: "Presets", panel: Some(Panel::Presets), right: None, command: "panel.presets" },
+    Destination { id: "edit", icon: Icon::Sliders, label: "Edit", full_label: "Edit", panel: Some(Panel::Tools), right: Some(RightPanel::Edit), command: "panel.edit" },
+    Destination { id: "crop", icon: Icon::Crop, label: "Crop", full_label: "Crop", panel: Some(Panel::Tools), right: Some(RightPanel::Crop), command: "panel.crop" },
+    Destination { id: "masking", icon: Icon::Mask, label: "Masking", full_label: "Masking", panel: Some(Panel::Tools), right: Some(RightPanel::Masking), command: "panel.masking" },
+    Destination { id: "more", icon: Icon::More, label: "More", full_label: "More tools", panel: None, right: None, command: "" },
+];
+
+/// As ferramentas da folha Mais, na ordem da tira original.
+const MORE_TOOLS: [Destination; 6] = [
+    Destination { id: "remove", icon: Icon::Eraser, label: "Remove", full_label: "Remove", panel: Some(Panel::Tools), right: Some(RightPanel::Remove), command: "panel.remove" },
+    Destination { id: "redeye", icon: Icon::RedEye, label: "Red Eye", full_label: "Red Eye", panel: Some(Panel::Tools), right: Some(RightPanel::RedEye), command: "panel.redeye" },
+    Destination { id: "versions", icon: Icon::Versions, label: "Versions", full_label: "Versions", panel: Some(Panel::Tools), right: Some(RightPanel::Versions), command: "panel.versions" },
+    Destination { id: "activity", icon: Icon::Activity, label: "History", full_label: "History", panel: Some(Panel::Tools), right: Some(RightPanel::Activity), command: "panel.activity" },
+    Destination { id: "keywords", icon: Icon::Tag, label: "Keywords", full_label: "Keywords", panel: Some(Panel::Tools), right: Some(RightPanel::Keywords), command: "panel.keywords" },
+    Destination { id: "info", icon: Icon::Info, label: "Info", full_label: "Info", panel: Some(Panel::Tools), right: Some(RightPanel::Info), command: "panel.info" },
+];
+
+fn more_open_key() -> egui::Id {
+    egui::Id::unique("lightforge-more-open")
+}
+
+/// A folha Mais está aberta (o voltar fecha ela antes de qualquer
+/// outra coisa — ver `view.back`).
+pub(crate) fn more_open(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(more_open_key())).unwrap_or(false)
+}
+
+pub(crate) fn set_more_open(ctx: &egui::Context, open: bool) {
+    ctx.data_mut(|d| d.insert_temp(more_open_key(), open));
+    ctx.request_repaint();
+}
+
+/// O destino está selecionado: painel da folha + ferramenta atual.
+/// "Mais" acende quando a ferramenta atual mora dentro dele, para a
+/// navegação nunca fingir que nada está aberto.
+fn destination_selected(app: &LightcraftApp, ctx: &egui::Context, dest: &Destination) -> bool {
+    let active_panel = crate::docking::mobile_panel(app, ctx);
+    match dest.id {
+        "more" => {
+            active_panel == Some(Panel::Tools)
+                && MORE_TOOLS.iter().any(|tool| tool.right == Some(app.ui.right))
+        }
+        _ => match (dest.panel, dest.right) {
+            (Some(Panel::Tools), Some(right)) => active_panel == Some(Panel::Tools) && app.ui.right == right,
+            (Some(panel), _) => active_panel == Some(panel),
+            _ => false,
+        },
     }
 }
 
-/// Fade + seta na borda da barra inferior quando há item fora da tela
-/// naquele lado: é o sinal de "rola para o lado", no lugar do item
-/// fatiado na borda. Pintado sobre a barra, sem consumir toque (o dedo
-/// rola a barra por cima dele).
-fn paint_nav_scroll_hint(ui: &egui::Ui, rect: egui::Rect, chrome: egui::Color32, ink: egui::Color32, right: bool) {
-    const FADE_W: f32 = 36.0;
-    let (x0, x1) = if right { (rect.right() - FADE_W, rect.right()) } else { (rect.left() + FADE_W, rect.left()) };
-    let transparent = chrome.gamma_multiply(0.0);
-    let mut mesh = egui::Mesh::default();
-    mesh.colored_vertex(egui::pos2(x0, rect.top()), transparent);
-    mesh.colored_vertex(egui::pos2(x1, rect.top()), chrome);
-    mesh.colored_vertex(egui::pos2(x1, rect.bottom()), chrome);
-    mesh.colored_vertex(egui::pos2(x0, rect.bottom()), transparent);
-    mesh.add_triangle(0, 1, 2);
-    mesh.add_triangle(0, 2, 3);
-    ui.painter().add(egui::Shape::mesh(mesh));
-    // Seta › (ou ‹) centrada na borda, em dois traços.
-    let cx = if right { rect.right() - 10.0 } else { rect.left() + 10.0 };
-    let cy = rect.center().y;
-    let dir = if right { 1.0 } else { -1.0 };
-    let stroke = egui::Stroke::new(2.0, ink);
-    ui.painter().line_segment([egui::pos2(cx - 3.0 * dir, cy - 6.0), egui::pos2(cx + 3.0 * dir, cy)], stroke);
-    ui.painter().line_segment([egui::pos2(cx + 3.0 * dir, cy), egui::pos2(cx - 3.0 * dir, cy + 6.0)], stroke);
+/// Sem foto, só Biblioteca, Histórico e Mais respondem; o resto espera
+/// legível (não apagado) até a primeira foto — tocar num destino de
+/// edição sem foto diz o que falta em vez de abrir folha vazia.
+fn destination_enabled(app: &LightcraftApp, dest: &Destination) -> bool {
+    app.session.active().is_some() || matches!(dest.id, "library" | "activity" | "more")
 }
 
-/// Barra inferior rotulada do retrato (Lightforge): os MESMOS itens da tira
-/// original, na mesma ordem (Biblioteca à frente, onde a grade mora), com
-/// nome embaixo do ícone e alvo de toque de pelo menos 56×64dp (72dp onde
-/// cabe). Rolável na horizontal quando não cabe; nenhum item depende de
-/// hover, clique direito ou atalho. Tocar no item já aberto não fecha o
-/// painel (a folha continua); a alça da folha alterna espiada/metade/expandida.
+/// Vai ao destino: mesma semântica da tira original (comandos
+/// `panel.*`), com a folha mobile apontada para o painel certo.
+/// Biblioteca volta à grade; ferramenta de edição abre a foto em
+/// detalhe se ainda estiver na grade (editar olhando a grade era um
+/// dos becos da navegação antiga).
+fn activate_destination(app: &mut LightcraftApp, ui: &egui::Ui, dest: &Destination) {
+    if dest.id == "more" {
+        set_more_open(ui.ctx(), !more_open(ui.ctx()));
+        return;
+    }
+    set_more_open(ui.ctx(), false);
+    crate::docking::set_mobile_panel(ui.ctx(), dest.panel);
+    let already = match (dest.id, dest.right) {
+        ("library", _) => app.ui.left_panel,
+        ("presets", _) => app.ui.presets,
+        (_, Some(right)) => app.ui.right == right,
+        _ => false,
+    };
+    if dest.id == "library" && !app.ui.view.is_grid() {
+        let _ = app.run("view.photoGrid", json!({}));
+    }
+    if dest.right.is_some() && app.ui.view.is_grid() && app.session.active().is_some() {
+        let _ = app.run("view.detail", json!({}));
+    }
+    if !already && !dest.command.is_empty() {
+        run_panel(app, ui, dest.command);
+    }
+    ui.ctx().request_repaint();
+}
+
+/// Um item da navegação: ícone + rótulo inteiro, alvo cheio do
+/// retângulo, selecionado com placa do tema original + acento +
+/// semibold (o sinal nunca é só a cor).
+fn nav_item(app: &mut LightcraftApp, ui: &mut egui::Ui, t: &Tokens, dest: &Destination, rect: egui::Rect, registry_prefix: &str) {
+    let selected = destination_selected(app, ui.ctx(), dest);
+    let enabled = destination_enabled(app, dest);
+    let response = ui.interact(rect, egui::Id::unique((registry_prefix, dest.id)), egui::Sense::click());
+    crate::widgets::register_response(format!("{registry_prefix}:{}", dest.id), rect, &response);
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::accesskit::Role::Button, enabled, selected, crate::i18n::tr(dest.full_label))
+    });
+    let ink = if !enabled {
+        t.text_disabled
+    } else if selected {
+        t.accent
+    } else {
+        t.icon
+    };
+    if selected {
+        let plate = egui::Rect::from_center_size(
+            egui::pos2(rect.center().x, rect.top() + rect.height() * 0.34),
+            vec2(52.0_f32.min(rect.width() - 8.0), 30.0),
+        );
+        ui.painter().rect_filled(plate, 15.0, t.tool_active);
+    }
+    if response.has_focus() {
+        ui.painter().rect_stroke(rect.shrink(2.0), 10.0, egui::Stroke::new(2.0, t.focus), egui::StrokeKind::Inside);
+    }
+    let icon_rect = egui::Rect::from_center_size(
+        egui::pos2(rect.center().x, rect.top() + rect.height() * 0.34),
+        vec2(23.0, 23.0),
+    );
+    crate::icons::paint(ui.painter(), icon_rect, dest.icon, ink);
+    let label = crate::i18n::tr(dest.label);
+    let face = if selected { t.semibold(11.5) } else { egui::FontId::proportional(11.5) };
+    let galley = ui.painter().layout_no_wrap(label.to_string(), face, ink);
+    let label_pos = egui::pos2(rect.center().x, rect.bottom() - 11.0) - galley.size() / 2.0;
+    ui.painter().galley(label_pos, galley, ink);
+    if response.clicked() {
+        if enabled {
+            activate_destination(app, ui, dest);
+        } else {
+            app.toast(ui.ctx(), crate::i18n::tr("No photo yet — import one to edit"));
+        }
+    }
+}
+
+/// Barra inferior do retrato: seis destinos fixos dividindo a largura
+/// exata, nas cores do tema original. Nada rola, nada corta, nada
+/// duplica o dock de ações logo acima.
 pub(crate) fn show_bottom(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     let t = Tokens::get(ui.ctx());
     let plan = crate::mobile_shell::plan_for(ui.ctx());
     let height = plan.bottom_nav_height_dp.max(56.0);
     let rect = egui::Rect::from_min_size(ui.max_rect().min, egui::vec2(ui.max_rect().width(), height));
-    // A navegação inferior é superfície da marca (carvão quente), a
-    // mesma família do dock de ações logo acima dela: as duas barras
-    // leem como uma base só, não como dois remendos empilhados.
-    ui.painter().rect_filled(rect, 0.0, crate::mobile_shell::FORGE_COAL);
-    ui.painter().hline(rect.x_range(), rect.top(), egui::Stroke::new(1.0, crate::mobile_shell::FORGE_STROKE));
+    ui.painter().rect_filled(rect, 0.0, t.chrome);
+    ui.painter().hline(rect.x_range(), rect.top(), egui::Stroke::new(1.0, t.divider));
     let mut child = ui.new_child(egui::UiBuilder::new().id_salt("lightforge-bottom-nav").max_rect(rect));
     crate::widgets::announce_region(&child, egui::accesskit::Role::Toolbar, crate::i18n::tr("Tool strip"));
-    let has_photo = app.session.active().is_some();
-    let active_panel = crate::docking::mobile_panel(app, ui.ctx());
-    // (id, ícone, rótulo, painel da folha, painel direito, comando)
-    type Item = (&'static str, Icon, &'static str, Option<Panel>, Option<RightPanel>, &'static str);
-    let items: [Item; 12] = [
-        ("library", Icon::Photos, "Library", Some(Panel::Library), None, "view.leftPanel"),
-        ("presets", Icon::Presets, "Presets", Some(Panel::Presets), None, "panel.presets"),
-        ("edit", Icon::Sliders, "Edit", Some(Panel::Tools), Some(RightPanel::Edit), "panel.edit"),
-        ("crop", Icon::Crop, "Crop", Some(Panel::Tools), Some(RightPanel::Crop), "panel.crop"),
-        ("remove", Icon::Eraser, "Remove", Some(Panel::Tools), Some(RightPanel::Remove), "panel.remove"),
-        ("masking", Icon::Mask, "Masking", Some(Panel::Tools), Some(RightPanel::Masking), "panel.masking"),
-        ("redeye", Icon::RedEye, "Red Eye", Some(Panel::Tools), Some(RightPanel::RedEye), "panel.redeye"),
-        ("versions", Icon::Versions, "Versions", Some(Panel::Tools), Some(RightPanel::Versions), "panel.versions"),
-        ("activity", Icon::Activity, "History", Some(Panel::Tools), Some(RightPanel::Activity), "panel.activity"),
-        ("more", Icon::More, "More", None, None, ""),
-        ("keywords", Icon::Tag, "Keywords", Some(Panel::Tools), Some(RightPanel::Keywords), "panel.keywords"),
-        ("info", Icon::Info, "Info", Some(Panel::Tools), Some(RightPanel::Info), "panel.info"),
-    ];
-    // A largura útil é a da barra (a área rolável mostra ela inteira);
-    // dentro da rolagem, `available_width` seria a do conteúdo todo.
-    let item_w = bottom_nav_item_width(rect.width());
-    let scrolled = egui::ScrollArea::horizontal()
-        .id_salt("lightforge-bottom-nav-scroll")
-        .auto_shrink([false, false])
-        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-        .show(&mut child, |ui| {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 0.0;
-                for (id, icon, label, panel, right, command) in items {
-                    let selected = match (panel, right) {
-                        (Some(Panel::Tools), Some(right)) => active_panel == Some(Panel::Tools) && app.ui.right == right,
-                        (Some(panel), _) => active_panel == Some(panel),
-                        _ => false,
-                    };
-                    let enabled = has_photo || selected || matches!(id, "library" | "activity" | "more");
-                    let (item_rect, response) = ui.allocate_exact_size(vec2(item_w, height), egui::Sense::click());
-                    crate::widgets::register_response(format!("bottomnav:{id}"), item_rect, &response);
-                    response.widget_info(|| {
-                        egui::WidgetInfo::selected(egui::accesskit::Role::Button, enabled, selected, crate::i18n::tr(label))
-                    });
-                    let ink = if !enabled {
-                        // Desabilitado continua legível (sem foto, Editar e
-                        // companhia esperam): quieto, não apagado.
-                        egui::Color32::from_rgb(0x7A, 0x6E, 0x60)
-                    } else if selected {
-                        crate::mobile_shell::FORGE_AMBER
-                    } else {
-                        crate::mobile_shell::FORGE_INK_DIM
-                    };
-                    // O item atual mora numa placa quente atrás do ícone
-                    // (o sinal não é só a cor: placa + âmbar + rótulo
-                    // semibold), em vez do tracinho solto no topo da v8.
-                    if selected {
-                        let plate = egui::Rect::from_center_size(
-                            egui::pos2(item_rect.center().x, item_rect.top() + height * 0.34),
-                            vec2(52.0, 30.0),
-                        );
-                        ui.painter().rect_filled(plate, 15.0, crate::mobile_shell::FORGE_PLATE);
-                        ui.painter().rect_stroke(
-                            plate,
-                            15.0,
-                            egui::Stroke::new(1.0, crate::mobile_shell::FORGE_STROKE),
-                            egui::StrokeKind::Inside,
-                        );
-                    }
-                    let icon_rect = egui::Rect::from_center_size(
-                        egui::pos2(item_rect.center().x, item_rect.top() + height * 0.34),
-                        vec2(23.0, 23.0),
-                    );
-                    crate::icons::paint(ui.painter(), icon_rect, icon, ink);
-                    // O rótulo cabe no item: a fonte encolhe de 11,5 até 9,5 antes de
-                    // qualquer corte (Predefinições em 411dp), e só então reticências —
-                    // texto pintado além do item invadia o vizinho e a borda da tela.
-                    // O atual é semibold: hierarquia por peso, não só por cor.
-                    let label = crate::i18n::tr(label);
-                    let room = (item_w - 4.0).max(1.0);
-                    let face = |size: f32| if selected { t.semibold(size) } else { egui::FontId::proportional(size) };
-                    let mut font_size = 11.5;
-                    let mut galley = ui.painter().layout_no_wrap(label.to_string(), face(font_size), ink);
-                    while galley.size().x > room && font_size > 9.5 {
-                        font_size -= 0.5;
-                        galley = ui.painter().layout_no_wrap(label.to_string(), face(font_size), ink);
-                    }
-                    if galley.size().x > room {
-                        let mut cut: String = label.chars().collect();
-                        while cut.chars().count() > 1 {
-                            cut.pop();
-                            galley = ui.painter().layout_no_wrap(format!("{cut}…"), face(font_size), ink);
-                            if galley.size().x <= room {
-                                break;
-                            }
-                        }
-                    }
-                    let label_pos = egui::pos2(item_rect.center().x, item_rect.bottom() - 11.0) - galley.size() / 2.0;
-                    ui.painter().galley(label_pos, galley, ink);
-                    if enabled && response.clicked() {
-                        if id == "more" {
-                            app.ui.dialog = Some(crate::state::Dialog::About);
-                        } else {
-                            crate::docking::set_mobile_panel(ui.ctx(), panel);
-                            let already = match (id, right) {
-                                ("library", _) => app.ui.left_panel,
-                                ("presets", _) => app.ui.presets,
-                                (_, Some(right)) => app.ui.right == right,
-                                _ => false,
-                            };
-                            if id == "library" && !app.ui.view.is_grid() {
-                                let _ = app.run("view.photoGrid", json!({}));
-                            }
-                            if !already && !command.is_empty() {
-                                run_panel(app, ui, command);
-                            }
-                            ui.ctx().request_repaint();
-                        }
-                    }
-                }
-            });
-        });
-    // Item fora da tela de um lado = fade + seta daquele lado. Sem item
-    // fatiado na borda: em 411dp os seis primeiros cabem exatos e a seta
-    // avisa que Olhos/Versões/… estão rolando para a direita.
-    let content_w = items.len() as f32 * item_w;
-    let offset = scrolled.state.clamped_offset().x;
-    if offset > 1.0 {
-        paint_nav_scroll_hint(ui, rect, crate::mobile_shell::FORGE_COAL, crate::mobile_shell::FORGE_INK_DIM, false);
-    }
-    if offset < content_w - rect.width() - 1.0 {
-        paint_nav_scroll_hint(ui, rect, crate::mobile_shell::FORGE_COAL, crate::mobile_shell::FORGE_INK_DIM, true);
+    let item_w = rect.width() / DESTINATIONS.len() as f32;
+    for (i, dest) in DESTINATIONS.iter().enumerate() {
+        let item_rect = egui::Rect::from_min_size(
+            egui::pos2(rect.left() + item_w * i as f32, rect.top()),
+            vec2(item_w, height),
+        );
+        nav_item(app, &mut child, &t, dest, item_rect, "bottomnav");
     }
 }
 
-/// O dock de ações do Lightforge: "Importar fotos" (primário, laranja
-/// forja) e "Câmera manual" (secundário, placa quente), encaixado de
+/// Largura do rail rotulado da paisagem de celular.
+pub(crate) const LANDSCAPE_RAIL_W: f32 = 76.0;
+
+/// Rail da paisagem de celular: os mesmos seis destinos, rotulados,
+/// na vertical — a tira de ícones mudos do desktop (sem Biblioteca,
+/// sem nome, selecionado em azul solto) não servia de navegação.
+pub(crate) fn show_landscape_rail(app: &mut LightcraftApp, ui: &mut egui::Ui) {
+    let t = Tokens::get(ui.ctx());
+    let rect = ui.max_rect();
+    ui.painter().rect_filled(rect, 0.0, t.chrome);
+    ui.painter().vline(rect.left(), rect.y_range(), egui::Stroke::new(1.0, t.divider));
+    crate::widgets::announce_region(ui, egui::accesskit::Role::Toolbar, crate::i18n::tr("Tool strip"));
+    let item_h = (rect.height() / DESTINATIONS.len() as f32).clamp(52.0, 68.0);
+    let top = rect.top() + ((rect.height() - item_h * DESTINATIONS.len() as f32) / 2.0).max(0.0);
+    for (i, dest) in DESTINATIONS.iter().enumerate() {
+        let item_rect = egui::Rect::from_min_size(
+            egui::pos2(rect.left(), top + item_h * i as f32),
+            vec2(rect.width(), item_h),
+        );
+        nav_item(app, ui, &t, dest, item_rect, "railnav");
+    }
+}
+
+/// Folha "Mais ferramentas": véu + folha inferior com as ferramentas
+/// que não cabem na navegação, em linhas de 56dp nomeadas, mais
+/// Exportar, Configurações e Sobre. Tocar fora ou no voltar fecha.
+pub(crate) fn show_more_sheet(app: &mut LightcraftApp, ui: &mut egui::Ui, safe: egui::Rect, bottom_reserve: f32) {
+    if !more_open(ui.ctx()) {
+        return;
+    }
+    let t = Tokens::get(ui.ctx());
+    // Véu sobre tudo menos a navegação (que continua tocável para
+    // fechar/trocar de destino sem beco).
+    let veil = egui::Rect::from_min_max(safe.min, egui::pos2(safe.right(), safe.bottom() - bottom_reserve));
+    let veil_resp = ui.interact(veil, egui::Id::unique("lightforge-more-veil"), egui::Sense::click());
+    ui.painter().rect_filled(veil, 0.0, egui::Color32::from_black_alpha(140));
+    if veil_resp.clicked() {
+        set_more_open(ui.ctx(), false);
+        return;
+    }
+    let row_h = 56.0;
+    let rows = MORE_TOOLS.len() as f32 + 3.0;
+    let sheet_h = (52.0 + rows * row_h + 12.0).min(veil.height() - 24.0);
+    let sheet = egui::Rect::from_min_max(
+        egui::pos2(safe.left(), veil.bottom() - sheet_h),
+        egui::pos2(safe.right(), veil.bottom()),
+    );
+    ui.painter().rect_filled(sheet, egui::CornerRadius { nw: 20, ne: 20, sw: 0, se: 0 }, t.chrome);
+    ui.painter().rect_stroke(sheet, egui::CornerRadius { nw: 20, ne: 20, sw: 0, se: 0 }, egui::Stroke::new(1.0, t.divider), egui::StrokeKind::Inside);
+    // Alça + título + fechar.
+    let pill = egui::Rect::from_center_size(egui::pos2(sheet.center().x, sheet.top() + 12.0), vec2(44.0, 5.0));
+    ui.painter().rect_filled(pill, 2.5, t.divider);
+    ui.painter().text(
+        egui::pos2(sheet.left() + 20.0, sheet.top() + 38.0),
+        egui::Align2::LEFT_CENTER,
+        crate::i18n::tr("More tools"),
+        t.semibold(17.0),
+        t.text,
+    );
+    let close_rect = egui::Rect::from_center_size(egui::pos2(sheet.right() - 28.0, sheet.top() + 38.0), vec2(48.0, 48.0));
+    let close = ui.interact(close_rect, egui::Id::unique("lightforge-more-close"), egui::Sense::click());
+    crate::widgets::register_response("more:close", close_rect, &close);
+    close.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, crate::i18n::tr("Close")));
+    crate::icons::paint(ui.painter(), egui::Rect::from_center_size(close_rect.center(), vec2(20.0, 20.0)), Icon::Close, t.icon);
+    if close.clicked() {
+        set_more_open(ui.ctx(), false);
+        return;
+    }
+    let mut y = sheet.top() + 52.0;
+    let has_photo = app.session.active().is_some();
+    for dest in MORE_TOOLS.iter() {
+        let row = egui::Rect::from_min_size(egui::pos2(sheet.left() + 8.0, y), vec2(sheet.width() - 16.0, row_h));
+        if more_row(app, ui, &t, dest.icon, crate::i18n::tr(dest.full_label), destination_selected(app, ui.ctx(), dest), destination_enabled(app, dest), row, &format!("more:{}", dest.id)) {
+            activate_destination(app, ui, dest);
+            return;
+        }
+        y += row_h;
+    }
+    // Exportar / Configurações / Sobre: ações, não painéis.
+    let actions: [(&str, Icon, &str, &str, bool); 3] = [
+        ("export", Icon::Share, "Export photo", "dialog.export", has_photo),
+        ("settings", Icon::Gear, "Settings", "app.settings", true),
+        ("about", Icon::Info, "About", "app.about", true),
+    ];
+    for (id, icon, label, command, enabled) in actions {
+        let row = egui::Rect::from_min_size(egui::pos2(sheet.left() + 8.0, y), vec2(sheet.width() - 16.0, row_h));
+        if more_row(app, ui, &t, icon, crate::i18n::tr(label), false, enabled, row, &format!("more:{id}")) {
+            set_more_open(ui.ctx(), false);
+            if let Err(e) = app.run(command, json!({})) {
+                app.toast_error(ui.ctx(), e);
+            }
+            return;
+        }
+        y += row_h;
+    }
+}
+
+/// Uma linha da folha Mais: ícone, nome inteiro, chevron; selecionada
+/// com placa do tema. Devolve se foi tocada (e estava habilitada).
+#[allow(clippy::too_many_arguments)]
+fn more_row(app: &mut LightcraftApp, ui: &mut egui::Ui, t: &Tokens, icon: Icon, label: &str, selected: bool, enabled: bool, rect: egui::Rect, registry: &str) -> bool {
+    let response = ui.interact(rect, egui::Id::unique(registry), egui::Sense::click());
+    crate::widgets::register_response(registry, rect, &response);
+    response.widget_info(|| egui::WidgetInfo::selected(egui::accesskit::Role::Button, enabled, selected, label));
+    if selected {
+        ui.painter().rect_filled(rect, 14.0, t.tool_active);
+    } else if response.is_pointer_button_down_on() && enabled {
+        ui.painter().rect_filled(rect, 14.0, t.pressed);
+    }
+    let ink = if !enabled { t.text_disabled } else if selected { t.accent } else { t.icon };
+    let text_ink = if !enabled { t.text_disabled } else { t.text };
+    crate::icons::paint(
+        ui.painter(),
+        egui::Rect::from_center_size(egui::pos2(rect.left() + 28.0, rect.center().y), vec2(24.0, 24.0)),
+        icon,
+        ink,
+    );
+    ui.painter().text(
+        egui::pos2(rect.left() + 56.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        if selected { t.semibold(16.0) } else { egui::FontId::proportional(16.0) },
+        text_ink,
+    );
+    crate::icons::paint(
+        ui.painter(),
+        egui::Rect::from_center_size(egui::pos2(rect.right() - 24.0, rect.center().y), vec2(16.0, 16.0)),
+        Icon::ChevronRight,
+        t.text_dim,
+    );
+    if response.clicked() && !enabled {
+        app.toast(ui.ctx(), crate::i18n::tr("No photo yet — import one to edit"));
+        return false;
+    }
+    response.clicked() && enabled
+}
+
+
+/// O dock de ações: "Importar fotos" (primário, acento original) e
+/// "Câmera manual" (secundário, botão do tema), encaixado de
 /// borda a borda logo acima da navegação inferior — parte do desenho,
 /// com a altura reservada pela shell (`mobile_shell::action_dock_height`),
 /// nunca um remendo flutuante sobre o conteúdo. É a ÚNICA fileira
@@ -290,11 +428,10 @@ pub(crate) fn show_bottom(app: &mut LightcraftApp, ui: &mut egui::Ui) {
 /// abre o photo picker pelo gancho do host); Câmera chama o gancho do
 /// host e, sem host (janela estreita no desktop), diz onde ela mora.
 pub(crate) fn show_action_dock(app: &mut LightcraftApp, ui: &mut egui::Ui) {
-    use crate::mobile_shell as forge;
     let t = Tokens::get(ui.ctx());
     let rect = ui.max_rect();
-    ui.painter().rect_filled(rect, 0.0, forge::FORGE_COAL);
-    ui.painter().hline(rect.x_range(), rect.top(), egui::Stroke::new(1.0, forge::FORGE_STROKE));
+    ui.painter().rect_filled(rect, 0.0, t.chrome);
+    ui.painter().hline(rect.x_range(), rect.top(), egui::Stroke::new(1.0, t.divider));
     crate::widgets::announce_region(ui, egui::accesskit::Role::Toolbar, crate::i18n::tr("Import and camera"));
     // Margens e respiros do sistema: 16dp nas bordas, 12dp entre os
     // botões; o primário leva um pouco mais de largura que o secundário.
@@ -310,32 +447,33 @@ pub(crate) fn show_action_dock(app: &mut LightcraftApp, ui: &mut egui::Ui) {
             app.toast_error(ui.ctx(), e);
         }
     }
-    if dock_button(ui, &t, camera_rect, "dock:camera", crate::i18n::tr("Manual Camera"), false) && !forge::open_camera() {
+    if dock_button(ui, &t, camera_rect, "dock:camera", crate::i18n::tr("Manual Camera"), false) && !crate::mobile_shell::open_camera() {
         app.toast(ui.ctx(), crate::i18n::tr("The manual camera lives in the Lightforge Android app"));
     }
 }
 
 /// Um botão do dock: alvo cheio do retângulo (≥48dp), glifo + rótulo
-/// semibold centrados, estados de toque e foco pintados na marca.
+/// semibold centrados, estados de toque e foco do tema original.
 fn dock_button(ui: &mut egui::Ui, t: &Tokens, rect: egui::Rect, id: &str, label: &str, primary: bool) -> bool {
-    use crate::mobile_shell as forge;
     let response = ui.interact(rect, egui::Id::unique(id), egui::Sense::click());
     crate::widgets::register_response(id, rect, &response);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, label));
     let pressed = response.is_pointer_button_down_on();
+    // Primário no acento original do LightCraft; secundário no botão
+    // do tema. Nada de cor de marca forçada na UI (Anthony, v12).
     let (fill, ink) = if primary {
-        (if pressed { egui::Color32::from_rgb(0xD3, 0x54, 0x00) } else { forge::FORGE_ORANGE }, forge::FORGE_ON_ORANGE)
+        (if pressed { t.accent.gamma_multiply(0.85) } else { t.accent }, t.on_accent)
     } else if pressed {
-        (egui::Color32::from_rgb(0x33, 0x28, 0x1D), forge::FORGE_INK)
+        (t.pressed, t.text)
     } else {
-        (forge::FORGE_PLATE, forge::FORGE_INK)
+        (t.button, t.text)
     };
     ui.painter().rect_filled(rect, 14.0, fill);
     if !primary {
-        ui.painter().rect_stroke(rect, 14.0, egui::Stroke::new(1.0, forge::FORGE_STROKE), egui::StrokeKind::Inside);
+        ui.painter().rect_stroke(rect, 14.0, egui::Stroke::new(1.0, t.button_border), egui::StrokeKind::Inside);
     }
     if response.has_focus() {
-        ui.painter().rect_stroke(rect.expand(2.0), 16.0, egui::Stroke::new(2.0, forge::FORGE_AMBER), egui::StrokeKind::Outside);
+        ui.painter().rect_stroke(rect.expand(2.0), 16.0, egui::Stroke::new(2.0, t.focus), egui::StrokeKind::Outside);
     }
     // Glifo à esquerda do rótulo, o conjunto centrado no botão.
     let font = t.semibold(15.5);
@@ -595,28 +733,38 @@ mod tests {
     /// Em 411dp (Galaxy A32) os seis primeiros itens da barra inferior
     /// dividem a barra exata — nenhum cortado na borda direita — e o sétimo
     /// fica inteiro fora da tela (o fade + seta avisa que rola). A espiada
-    /// de antes lia como corte feio ("Olho…" fatiado, v7).
+    /// A navegação mobile tem seis destinos fixos que cabem inteiros
+    /// em 360dp e 411dp — sem rolagem horizontal, sem item fatiado e
+    /// sem rótulo truncado (a barra de 12 itens da v11 escondia
+    /// metade das ferramentas atrás de um gesto invisível).
     #[test]
-    fn bottom_nav_fits_six_items_exactly_at_411dp() {
-        let item = bottom_nav_item_width(411.0);
-        assert!((6.0 * item - 411.0).abs() < 0.01, "seis itens exatos: {item}");
-        assert_eq!(bottom_nav_item_width(360.0), 60.0);
-        assert_eq!(bottom_nav_item_width(1024.0), 72.0, "onde cabe, o item é o de sempre");
-        assert_eq!(bottom_nav_item_width(320.0), 56.0, "o piso mantém o alvo de toque");
-
-        let mut app = LightcraftApp::new(lightcraft_engine::Session::new(), Services::default());
-        let mut view = HeadlessView::new();
-        let mut widgets = vec![];
-        for frame in 0..3 {
-            let raw = HeadlessView::raw_input(vec2(411.0, 800.0), 1.0, frame as f64 / 60.0, vec![]);
-            view.run(raw, |ui| show_bottom(&mut app, ui));
-            widgets = crate::widgets::take_registry(&view.ctx);
+    fn bottom_nav_six_fixed_destinations_fit_360_and_411() {
+        // Seis destinos fixos dividem a largura exata em 360 e 411dp:
+        // nenhum rola, nenhum corta, "Mais" é o último e inteiro.
+        for width in [360.0, 411.0] {
+            let mut app = LightcraftApp::new(lightcraft_engine::Session::new(), Services::default());
+            let mut view = HeadlessView::new();
+            let mut widgets = vec![];
+            for frame in 0..3 {
+                let raw = HeadlessView::raw_input(vec2(width, 800.0), 1.0, frame as f64 / 60.0, vec![]);
+                view.run(raw, |ui| show_bottom(&mut app, ui));
+                widgets = crate::widgets::take_registry(&view.ctx);
+            }
+            let rect = |id: &str| widgets.iter().find(|(w, _)| w == id).unwrap_or_else(|| panic!("{id} not registered")).1;
+            let ids = ["library", "presets", "edit", "crop", "masking", "more"];
+            for (i, id) in ids.iter().enumerate() {
+                let r = rect(&format!("bottomnav:{id}"));
+                assert!(r.left() >= -0.01 && r.right() <= width + 0.01, "{id} cortado em {width}: {r:?}");
+                assert!(r.width() >= 56.0 && r.height() >= 56.0, "{id} abaixo do alvo de toque: {r:?}");
+                if i > 0 {
+                    let prev = rect(&format!("bottomnav:{}", ids[i - 1]));
+                    assert!((r.left() - prev.right()).abs() < 0.01, "sem buraco nem sobreposição: {prev:?} {r:?}");
+                }
+            }
+            assert!((rect("bottomnav:more").right() - width).abs() < 0.01, "Mais encosta na borda direita");
+            // Ferramenta da folha Mais não mora na barra.
+            assert!(!widgets.iter().any(|(w, _)| w == "bottomnav:redeye"), "Olhos mora na folha Mais");
         }
-        let rect = |id: &str| widgets.iter().find(|(w, _)| w == id).unwrap_or_else(|| panic!("{id} not registered")).1;
-        let masking = rect("bottomnav:masking");
-        assert!(masking.left() >= 0.0 && masking.right() <= 411.0 + 0.01, "Máscara inteira na tela: {masking:?}");
-        let redeye = rect("bottomnav:redeye");
-        assert!(redeye.left() >= 411.0 - 0.01, "Olhos inteiro fora da tela, sem fatia na borda: {redeye:?}");
     }
 
     #[test]

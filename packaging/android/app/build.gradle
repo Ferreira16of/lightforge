@@ -73,8 +73,8 @@ android {
         // instalou no A32 mas toque morto no Bem-vindo; 5 = correcao do
         // toque/barra Java + tour Lightforge; 6 = panic=abort (.so 85->~70MB,
         // update por cima travava "instalando" no A32). Proximo = 7.
-        versionCode 11
-        versionName '0.24.0-lightforge.11'
+        versionCode 12
+        versionName '0.24.0-lightforge.12'
         ndk {
             // arm64 primeiro; split por ABI e obrigatorio (universal passa de 250 MB).
             abiFilters 'arm64-v8a'

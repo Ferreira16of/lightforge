@@ -157,18 +157,36 @@ pub(crate) fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     let t = Tokens::get(ui.ctx());
 
     if !estado.ativo {
-        // Entrada visível na grade e no detalhe, sem diálogo por cima.
+        // Entrada só na grade (biblioteca), sem diálogo nem folha Mais
+        // por cima: no editor/recortar/máscaras a pílula flutuava sobre
+        // as ferramentas e sobre a folha Mais (prints v12), roubando o
+        // toque de quem estava editando. Escolher é ação da biblioteca.
         if app.ui.dialog.is_some()
-            || !matches!(app.ui.view, ViewMode::PhotoGrid | ViewMode::SquareGrid | ViewMode::Detail)
+            || crate::panels::strip::more_open(ui.ctx())
+            || !matches!(app.ui.view, ViewMode::PhotoGrid | ViewMode::SquareGrid)
         {
             return;
         }
         let rotulo = crate::i18n::tr("Choose photos");
-        // Canto inferior direito, acima do botão Câmera manual do host
-        // Android (e do cartão de mensagens, que mora à esquerda).
+        // Canto inferior direito da grade: acima da folha Biblioteca
+        // espiada (retrato) e à esquerda do rail rotulado (paisagem),
+        // nunca por cima de painel nem cortada na borda.
         let largura = 176.0;
+        let plan = crate::mobile_shell::plan_for(ui.ctx());
+        let folha = plan.sheet_height_dp(crate::mobile_layout::SheetState::Peek);
+        // Paisagem: reserva rail + painel lateral (Biblioteca), senão a
+        // pílula mora sobre o painel; e sempre acima da barra de
+        // marcas da grade, que fica no pé do canvas.
+        let lado = if crate::mobile_shell::phone_landscape(ui.ctx()) {
+            crate::panels::strip::LANDSCAPE_RAIL_W + plan.side_panel_width_dp.unwrap_or(0.0)
+        } else {
+            0.0
+        };
         let rect = egui::Rect::from_min_size(
-            egui::pos2(corpo.right() - 12.0 - largura, corpo.bottom() - 140.0),
+            egui::pos2(
+                corpo.right() - lado - 12.0 - largura,
+                corpo.bottom() - folha - 48.0 - 12.0 - 52.0,
+            ),
             egui::vec2(largura, 52.0),
         );
         egui::Area::new(egui::Id::unique("lightforge-culling-entrada"))

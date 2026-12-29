@@ -212,7 +212,8 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
 /// "Masks", the eye that previews the photo without its masks, and New Mask (once there are masks: until then the
 /// tiles are always open).
 fn header_row(app: &mut LightcraftApp, ui: &mut egui::Ui, photo: PhotoId, has_masks: bool) {
-    let row = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), 46.0));
+    let mobile = crate::mobile_shell::single_panel(ui.ctx());
+    let row = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), if mobile { 52.0 } else { 46.0 }));
     header(ui, "Masks");
     let room = Rect::from_min_max(row.min, pos2(row.right() - crate::widgets::PANEL_RIGHT, row.bottom()));
     let mut controls = ui.new_child(egui::UiBuilder::new().max_rect(room).layout(egui::Layout::right_to_left(egui::Align::Center)));
@@ -229,7 +230,7 @@ fn header_row(app: &mut LightcraftApp, ui: &mut egui::Ui, photo: PhotoId, has_ma
     let shown = !app.mask_effects_hidden();
     let icon = if shown { Icon::Eye } else { Icon::EyeOff };
     let enabled = app.mask_preview_photo().is_some();
-    if icon_button(&mut controls, "maskEffects", icon, vec2(24.0, 24.0), shown, enabled, "Show mask adjustments").clicked()
+    if icon_button(&mut controls, "maskEffects", icon, vec2(if mobile { 48.0 } else { 24.0 }, if mobile { 48.0 } else { 24.0 }), shown, enabled, "Show mask adjustments").clicked()
         && let Err(e) = app.run("view.maskEffects", json!({}))
     {
         app.toast(controls.ctx(), e);
@@ -474,12 +475,13 @@ fn mask_row(
         }
         return;
     }
-    let (_, r) = ui.allocate_space(vec2(ui.available_width(), 30.0));
+    let row_h = if crate::mobile_shell::single_panel(ui.ctx()) { 48.0 } else { 30.0 };
+    let (_, r) = ui.allocate_space(vec2(ui.available_width(), row_h));
     let plate = if sel { Fill::new(t.tool_active, t.tool_active, 4.0) } else { Fill::new(t.chrome, t.hover.gamma_multiply(0.7), 4.0) };
     let label = if not_applied.is_some() { crate::i18n::tr_format!("{name} (adjustments not applied)", name = m.name) } else { m.name.clone() };
     let resp = Hit::new(&format!("mask:{}", m.id), label).fill(plate).selected(sel).show_at(ui, r);
     let icon = m.components.first().map(component_icon).unwrap_or(Icon::Mask);
-    paint(ui.painter(), Rect::from_min_size(r.min + vec2(8.0, 7.0), vec2(16.0, 16.0)), icon, t.text_label);
+    paint(ui.painter(), Rect::from_center_size(pos2(r.left() + 16.0, r.center().y), vec2(20.0, 20.0)), icon, t.text_label);
     // where the name ends: before the buttons
     let mut name_right = r.right() - 32.0;
     let mut more = None;
@@ -619,7 +621,7 @@ fn shape_tools(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId, m: &ligh
     egui::Frame::NONE.inner_margin(crate::widgets::panel_margin(stack, stack)).show(ui, |ui| {
         // one row of four equal icon buttons: the words wrapped into two rows in a narrow German panel
         let gap = stack;
-        let size = vec2((ui.available_width() - 3.0 * gap) / 4.0, 30.0);
+        let size = vec2((ui.available_width() - 3.0 * gap) / 4.0, if crate::mobile_shell::single_panel(ui.ctx()) { 48.0 } else { 30.0 });
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
             let add = mask_action(ui, "maskAddComp", Icon::MaskAdd, size, false, "Add", true);
@@ -1170,10 +1172,12 @@ fn overlay_options(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     // Keep the original row geometry and each interactive response ID. Separate SDK
     // slider/number controls retain the existing track and exact-entry locators.
     let w = ui.available_width();
-    let (row, _) = ui.allocate_exact_size(vec2(w, t.slider_row_h), Sense::hover());
+    // No celular o track vira alvo de dedo de 48dp (desktop: 18dp).
+    let extra = if crate::mobile_shell::single_panel(ui.ctx()) { 30.0 } else { 0.0 };
+    let (row, _) = ui.allocate_exact_size(vec2(w, t.slider_row_h + extra), Sense::hover());
     let pins_id = ui.next_auto_id();
     let label_rect = Rect::from_min_size(pos2(row.left(), row.top() + 4.0), vec2(w, 18.0));
-    let track_rect = Rect::from_min_max(pos2(row.left(), row.top() + 22.0), pos2(row.right(), row.top() + 40.0));
+    let track_rect = Rect::from_min_max(pos2(row.left(), row.top() + 22.0), pos2(row.right(), row.top() + 40.0 + extra));
     let value_rect = Rect::from_min_max(pos2(label_rect.right() - 64.0, label_rect.top()), label_rect.max);
     // the reset hit area is the caption: the value field over the end of the row keeps its own presses
     let label_hit = Rect::from_min_max(label_rect.min, pos2(value_rect.left(), label_rect.bottom()));
@@ -1371,9 +1375,11 @@ fn range_controls(app: &mut LightcraftApp, ui: &mut egui::Ui, comp: usize, shape
         }
         let t = Tokens::get(ui.ctx());
         let width = ui.available_width();
-        let (row, _) = ui.allocate_exact_size(vec2(width, t.slider_row_h), Sense::hover());
+        // No celular o track vira alvo de dedo de 48dp (desktop: 18dp).
+        let extra = if crate::mobile_shell::single_panel(ui.ctx()) { 30.0 } else { 0.0 };
+        let (row, _) = ui.allocate_exact_size(vec2(width, t.slider_row_h + extra), Sense::hover());
         let label_rect = Rect::from_min_size(pos2(row.left() + 24.0, row.top() + 4.0), vec2(width - 46.0, 18.0));
-        let track_rect = Rect::from_min_max(pos2(row.left() + 24.0, row.top() + 22.0), pos2(row.right() - 22.0, row.top() + 40.0));
+        let track_rect = Rect::from_min_max(pos2(row.left() + 24.0, row.top() + 22.0), pos2(row.right() - 22.0, row.top() + 40.0 + extra));
         let value_rect = Rect::from_min_max(pos2(label_rect.right() - 64.0, label_rect.top()), label_rect.max);
         // the reset hit area is the caption: the value field over the end of the row keeps its own presses
         let label_hit = Rect::from_min_max(label_rect.min, pos2(value_rect.left(), label_rect.bottom()));
@@ -2178,9 +2184,11 @@ fn brush_settings(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         visit.pass = pass;
         let t = Tokens::get(ui.ctx());
         let width = ui.available_width();
-        let (row, _) = ui.allocate_exact_size(vec2(width, t.slider_row_h), Sense::hover());
+        // No celular o track vira alvo de dedo de 48dp (desktop: 18dp).
+        let extra = if crate::mobile_shell::single_panel(ui.ctx()) { 30.0 } else { 0.0 };
+        let (row, _) = ui.allocate_exact_size(vec2(width, t.slider_row_h + extra), Sense::hover());
         let label_rect = Rect::from_min_size(pos2(row.left() + 24.0, row.top() + 4.0), vec2(width - 46.0, 18.0));
-        let track_rect = Rect::from_min_max(pos2(row.left() + 24.0, row.top() + 22.0), pos2(row.right() - 22.0, row.top() + 40.0));
+        let track_rect = Rect::from_min_max(pos2(row.left() + 24.0, row.top() + 22.0), pos2(row.right() - 22.0, row.top() + 40.0 + extra));
         let value_rect = Rect::from_min_max(pos2(label_rect.right() - 64.0, label_rect.top()), label_rect.max);
         // the reset hit area is the caption: the value field over the end of the row keeps its own presses
         let label_hit = Rect::from_min_max(label_rect.min, pos2(value_rect.left(), label_rect.bottom()));

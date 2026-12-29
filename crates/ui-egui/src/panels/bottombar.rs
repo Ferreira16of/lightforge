@@ -49,10 +49,17 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
             crate::widgets::announce_region(ui, egui::accesskit::Role::Toolbar, crate::i18n::tr("Bottom bar"));
             let full = ui.max_rect();
             let compact_zoom = full.width() < 360.0;
+            // Celular: sem segunda janela nem menu de modos — a
+            // navegação inferior já diz onde a pessoa está. Sobram
+            // avaliação/flags, antes/depois e zoom, com alvo de dedo.
+            let mobile = crate::mobile_shell::single_panel(ui.ctx());
             let right_start = right_side(app, ui, full, compact_zoom);
             let left_rect = Rect::from_min_max(full.min, pos2((right_start - 12.0).max(full.left()), full.bottom()));
             let mut left_ui = ui.new_child(egui::UiBuilder::new().max_rect(left_rect));
-            let left_end = left_ui
+            let left_end = if mobile {
+                full.left()
+            } else {
+                left_ui
                 .horizontal_centered(|ui| {
                     ui.spacing_mut().item_spacing.x = gap.tight;
                     second_window_button(app, ui);
@@ -87,7 +94,8 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
                 })
                 .response
                 .rect
-                .right();
+                .right()
+            };
             centre(app, ui, full, left_end + 12.0, right_start - 12.0);
         });
 }
@@ -321,19 +329,23 @@ fn right_side(app: &mut LightcraftApp, ui: &mut egui::Ui, full: Rect, compact_zo
     } else if matches!(app.ui.view, ViewMode::Detail | ViewMode::Compare) {
         // Antes/depois sempre visível no detalhe, mesmo apertado: é o
         // primeiro do grupo da direita e ganha alvo de toque no celular.
-        let ba_side = if crate::mobile_shell::top_bar_height(child.ctx()).is_some() { 44.0 } else { 30.0 };
+        let ba_side = if crate::mobile_shell::single_panel(child.ctx()) { 48.0 } else if crate::mobile_shell::top_bar_height(child.ctx()).is_some() { 44.0 } else { 30.0 };
         if icon_button(&mut child, "beforeAfter", Icon::BeforeAfter, vec2(ba_side, ba_side), app.ui.before_after.is_layout(), true, "Before/After (Y)")
             .clicked()
         {
             let _ = app.run("view.beforeAfter", json!({}));
         }
-        if app.ui.view == ViewMode::Detail
-            && icon_button(&mut child, "faceBoxes", Icon::FaceBox, vec2(30.0, 30.0), app.ui.face_boxes, true, "Face boxes").clicked()
-        {
-            let _ = app.run("view.faceBoxes", json!({}));
-        }
-        if icon_button(&mut child, "filmstrip", Icon::Filmstrip, vec2(30.0, 30.0), app.ui.filmstrip, true, "Filmstrip (/)").clicked() {
-            let _ = app.run("view.filmstrip", json!({}));
+        // Celular: caixas de rosto e alternar filmstrip moram nos
+        // menus; aqui ficam antes/depois e zoom, grandes.
+        if !crate::mobile_shell::single_panel(child.ctx()) {
+            if app.ui.view == ViewMode::Detail
+                && icon_button(&mut child, "faceBoxes", Icon::FaceBox, vec2(30.0, 30.0), app.ui.face_boxes, true, "Face boxes").clicked()
+            {
+                let _ = app.run("view.faceBoxes", json!({}));
+            }
+            if icon_button(&mut child, "filmstrip", Icon::Filmstrip, vec2(30.0, 30.0), app.ui.filmstrip, true, "Filmstrip (/)").clicked() {
+                let _ = app.run("view.filmstrip", json!({}));
+            }
         }
         child.add_space(gap.item);
         let zoom_label = match app.ui.zoom {
@@ -355,7 +367,7 @@ fn right_side(app: &mut LightcraftApp, ui: &mut egui::Ui, full: Rect, compact_zo
         if let Some(z) = zoom_pick {
             let _ = app.run("view.navigate", json!({"zoom": z, "pan": [0.5, 0.5]}));
         }
-        if !compact_zoom {
+        if !compact_zoom && !crate::mobile_shell::single_panel(child.ctx()) {
             child.add_space(gap.inline);
             let cz = dropdown_face(&mut child, "clickZoom", &click_zoom_label(app.ui.click_zoom_mode()));
             let mut params = None;

@@ -210,6 +210,9 @@ struct RowProps<'a> {
     scrub_rate: f64,
     #[memo_props(hash = "a plain enum of the Temp slider scale choices; its Hash tells the scales apart")]
     kelvin: KelvinScale,
+    /// Janela de toque (celular, um painel só): a linha ganha altura para o
+    /// track ser alvo de dedo de verdade (≥48dp), não os 20dp do desktop.
+    touch: bool,
     events: Outbox<'a, EditEvents<f64>>,
 }
 
@@ -302,6 +305,7 @@ fn field_on_inner(ui: &mut Ui, row: &Row<'_>, spoken: Option<&str>, kelvin: Kelv
         id,
         scrub_rate,
         kelvin,
+        touch: crate::mobile_shell::single_panel(ui.ctx()),
         events: Outbox::new(&mut sent),
     };
     // The record stays outside the view: a replay adds the settled row's parts to it, so every pass still names them.
@@ -371,7 +375,7 @@ fn show_row(props: &mut RowProps<'_>, ui: &mut Ui) {
     // Lightroom's keys: a nudge is about 1/200 of the range on the control's steps, Shift five, on the hovered or
     // the focused row; a wheel notch is a nudge too.
     let policy = ScalarKeyPolicy::new(nudge).model_step(spec.step).shift_factor(5.0).trigger(ScalarKeyTrigger::HoveredOrFocused);
-    let (id, enabled, value, scrub_rate, kelvin) = (props.id, props.enabled, props.value, props.scrub_rate, props.kelvin);
+    let (id, enabled, value, scrub_rate, kelvin, touch) = (props.id, props.enabled, props.value, props.scrub_rate, props.kelvin, props.touch);
     let name = props.name.clone();
     // A vertical wheel edits only a row a press selected; a sideways swipe edits the row under the pointer.
     let out = with_env(
@@ -422,7 +426,13 @@ fn show_row(props: &mut RowProps<'_>, ui: &mut Ui) {
                     // leaf (a measure wrapped in a measuring run of its own was a leaf the real run never asked).
                     let width = ui.available_width().max(1.0);
                     let size = field.measure_in(ui, Proposal::Width(width));
-                    let (_, room) = ui.allocate_space(egui::vec2(width, size.y));
+                    // No celular o track de 20dp é menor que o dedo: a linha
+                    // ganha 28dp e o campo entrega essa altura toda ao track
+                    // (a legenda fica, o sulco/thumb centram nos 48dp), então
+                    // press impreciso ainda é o slider, não a rolagem do
+                    // painel. Desktop mantém a linha densa original.
+                    let extra = if touch { 28.0 } else { 0.0 };
+                    let (_, room) = ui.allocate_space(egui::vec2(width, size.y + extra));
                     field.show_at(ui, room)
                 })
                 .inner
@@ -845,5 +855,90 @@ mod memo_tests {
             let rect = rect.expect("the replayed row registers its track");
             assert!(panel.contains_rect(rect), "{rect:?} outside {panel:?}");
         }
+    }
+
+    /// Lightforge (A32): um dedo arrasta o slider dentro do painel que rola,
+    /// sem hover antes (toque não tem hover). A sequência é a do egui-winit +
+    /// `normalizar_toque`: Touch + PointerMoved + PointerButton emulado.
+    /// O valor tem que mudar e o painel não pode rolar junto.
+    #[test]
+    fn dedo_arrasta_slider_assentado_dentro_do_painel_que_rola() {
+        let ctx = HeadlessView::new().ctx;
+        let spec = lightcraft_develop::controls::find("light.exposure").unwrap();
+        let mut value = 0.0f64;
+        let mut track = Rect::NOTHING;
+        let mut scroll_y = 0.0f32;
+        let mut frame = 0u32;
+        let run = |ctx: &egui::Context, value: &mut f64, track: &mut Rect, scroll_y: &mut f32, frame: &mut u32, events: Vec<egui::Event>| {
+            let raw = HeadlessView::raw_input(egui::vec2(360.0, 640.0), 2.75, f64::from(*frame) / 60.0, events);
+            *frame += 1;
+            let mut out = ctx.run_ui(raw, |ui| {
+                let scrolled = egui::ScrollArea::vertical().id_salt("right-scroll-teste").auto_shrink([false, false]).show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    let shown = slider(ui, spec, *value, true, None);
+                    if let Some(v) = shown.value {
+                        *value = v;
+                    }
+                    ui.allocate_space(egui::vec2(ui.available_width(), 1400.0));
+                });
+                *scroll_y = scrolled.state.clamped_offset().y;
+            });
+            out.textures_delta.clear();
+            let (rects, _) = super::super::take_registries(ctx);
+            if let Some((_, rect)) = rects.into_iter().find(|(name, _)| name == "slider:light.exposure") {
+                *track = rect;
+            }
+        };
+        // Assenta a linha (memoização/replay) sem ponteiro nenhum, como no
+        // celular parado antes do dedo descer.
+        for _ in 0..14 {
+            run(&ctx, &mut value, &mut track, &mut scroll_y, &mut frame, vec![]);
+        }
+        assert!(track.is_finite() && track.width() > 100.0, "track assentado: {track:?}");
+        assert!(track.height() >= 48.0, "alvo do track menor que 48dp no celular: {track:?}");
+        let start = track.center();
+        let toque = |phase: egui::TouchPhase, pos: egui::Pos2| egui::Event::Touch {
+            device_id: egui::TouchDeviceId(1),
+            id: egui::TouchId(0),
+            phase,
+            pos,
+            force: None,
+        };
+        let botao = |pos: egui::Pos2, pressed: bool| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        run(
+            &ctx,
+            &mut value,
+            &mut track,
+            &mut scroll_y,
+            &mut frame,
+            vec![toque(egui::TouchPhase::Start, start), egui::Event::PointerMoved(start), botao(start, true)],
+        );
+        let mut at = start;
+        for step in 1..=8 {
+            at = start + egui::vec2(10.0 * step as f32, step as f32); // deriva vertical de dedo real
+            run(
+                &ctx,
+                &mut value,
+                &mut track,
+                &mut scroll_y,
+                &mut frame,
+                vec![toque(egui::TouchPhase::Move, at), egui::Event::PointerMoved(at)],
+            );
+        }
+        run(
+            &ctx,
+            &mut value,
+            &mut track,
+            &mut scroll_y,
+            &mut frame,
+            vec![toque(egui::TouchPhase::End, at), botao(at, false), egui::Event::PointerGone],
+        );
+        assert!(value > 0.5, "arrasto horizontal do dedo não mudou o valor: {value}");
+        assert!(scroll_y.abs() < 1.0, "o painel rolou junto com o slider: scroll_y={scroll_y}");
     }
 }

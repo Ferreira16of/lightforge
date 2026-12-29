@@ -100,7 +100,8 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     let t = Tokens::get(ui.ctx());
     egui::Frame::NONE.fill(t.chrome).stroke(egui::Stroke::new(1.0, t.divider)).show(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
-        let (hr, _) = ui.allocate_exact_size(vec2(ui.available_width(), 46.0), Sense::hover());
+        let mobile = crate::mobile_shell::single_panel(ui.ctx());
+        let (hr, _) = ui.allocate_exact_size(vec2(ui.available_width(), if mobile { 52.0 } else { 46.0 }), Sense::hover());
         ui.painter().text(
             pos2(hr.left() + 24.0, hr.center().y + 2.0),
             Align2::LEFT_CENTER,
@@ -110,14 +111,14 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         );
         let mut hdr = ui.new_child(
             egui::UiBuilder::new()
-                .max_rect(Rect::from_min_max(pos2(hr.right() - 80.0, hr.top()), hr.right_bottom()))
+                .max_rect(Rect::from_min_max(pos2(hr.right() - if mobile { 104.0 } else { 80.0 }, hr.top()), hr.right_bottom()))
                 .layout(egui::Layout::right_to_left(egui::Align::Center)),
         );
         if icon_button(
             &mut hdr,
             "presetCreate",
             Icon::Plus,
-            vec2(28.0, 28.0),
+            vec2(if mobile { 48.0 } else { 28.0 }, if mobile { 48.0 } else { 28.0 }),
             false,
             app.session.active().is_some(),
             crate::i18n::tr("Create Preset…"),
@@ -127,7 +128,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         {
             app.ui.dialog = Some(crate::state::Dialog::create_preset());
         }
-        let more = icon_button(&mut hdr, "presetMore", Icon::More, vec2(28.0, 28.0), false, true, crate::i18n::tr("More preset options"));
+        let more = icon_button(&mut hdr, "presetMore", Icon::More, vec2(if mobile { 48.0 } else { 28.0 }, if mobile { 48.0 } else { 28.0 }), false, true, crate::i18n::tr("More preset options"));
         if !measuring && !ui.is_sizing_pass() {
             let pass = ui.ctx().cumulative_pass_nr();
             let open_id = more.response.id.with("preset-options-open");
@@ -284,7 +285,9 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         let active = app.session.active();
         let marked = AppliedByPhoto::of(ui.ctx(), &app.session, active);
         let thumbs = app.ui.preset_thumbs && active.is_some();
-        let row_h = if thumbs { 54.0 } else { 26.0 };
+        // Linha de preset tocável no celular: 52dp mesmo sem miniatura
+        // (26dp era alvo de mouse; o dedo errava e aplicava outro).
+        let row_h = if thumbs { 54.0 } else if mobile { 52.0 } else { 26.0 };
         let groups = grouped(ui.ctx(), &app.session.presets);
         let scroll = egui::ScrollArea::vertical().id_salt("presets-scroll").auto_shrink([false, false]).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
@@ -296,7 +299,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
                 // the Favorites section opens and closes apart from a user group named "Favorites"
                 let open_id = egui::Id::unique(("preset-group", favorites, &g));
                 let open: bool = ui.data(|d| d.get_temp(open_id)).unwrap_or(true);
-                let (_, r) = ui.allocate_space(vec2(ui.available_width(), 32.0));
+                let (_, r) = ui.allocate_space(vec2(ui.available_width(), if mobile { 44.0 } else { 32.0 }));
                 let shown = sdk::group_row(ui, r, favorites, &g, crate::i18n::builtin_label(&g, builtin), open, grp.pinned);
                 let resp = shown.response;
                 // outside the `presetGroup:` ids, which a user group of any name can take

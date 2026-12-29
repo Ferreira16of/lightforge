@@ -1823,9 +1823,14 @@ fn responsive_workspace(app: &crate::LightcraftApp, ui: &egui::Ui) -> Option<(Wo
                 sheet_state(ui.ctx())
             };
             let wanted = sheet.height_dp(state, plan.height_dp);
-            // Folha metade não mata a foto: sobra pelo menos ~200dp de foto
-            // (ou 45% do corpo, o que for maior, em janela bem baixa).
-            let max_sheet = (body.height() - 200.0).max(body.height() * 0.45);
+            // Foto dominante: na metade (estado padrão) a folha fica
+            // em no máximo 44% do corpo — a foto manda e os ajustes
+            // rolam dentro da folha. Expandida é escolha explícita
+            // (toque na alça) e pode passar disso.
+            let max_sheet = match state {
+                crate::mobile_layout::SheetState::Expanded => (body.height() - 160.0).max(body.height() * 0.6),
+                _ => body.height() * 0.44,
+            };
             let sheet_h = wanted.min(max_sheet).clamp(64.0, (body.height() - 120.0).max(64.0));
             (split(Axis::Y, SplitSize::FixedSecond(sheet_h), tabs(Panel::Canvas), tabs(panel)), Some(body.bottom() - sheet_h))
         }
@@ -1862,7 +1867,7 @@ fn sheet_handle(ui: &mut egui::Ui, sheet_top: f32) {
         egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, crate::i18n::tr("Adjustments sheet"))
     });
     let pill = egui::Rect::from_center_size(rect.center(), egui::vec2(56.0, 6.0));
-    ui.painter().rect_filled(pill, 3.0, crate::mobile_shell::FORGE_ORANGE);
+    ui.painter().rect_filled(pill, 3.0, crate::theme::Tokens::get(ui.ctx()).accent);
     if response.clicked() {
         cycle_sheet_state(ui.ctx());
         ui.ctx().request_repaint();

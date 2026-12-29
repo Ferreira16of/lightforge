@@ -385,13 +385,18 @@ fn show_inner(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     let total = app.session.source_total();
     let counted = super::chips::count_text(ids.len(), total, !chips.is_empty());
     let cnt = if sel_n > 0 { crate::i18n::tr_format!("{sel_n} selected · {counted}", counted = counted, sel_n = sel_n) } else { counted };
-    match app.session.browse.clone().filter(|_| app.session.source == lightcraft_engine::LibrarySource::Folder) {
-        Some(b) => {
-            let local = app.caches.grid.local(&app.session.catalog, &ids, generation);
-            folder_header(app, ui, &b, &ids, local, &cnt);
-        }
-        None => {
-            library_header(app, ui, &cnt);
+    // Biblioteca vazia no celular já é a tela de abertura inteira:
+    // o cabeçalho "Todas as fotos · 0 fotos" só duplicava o título.
+    let empty_mobile = super::empty_library::shown(&app.session) && crate::mobile_shell::action_dock_height(ui.ctx()) > 0.0;
+    if !empty_mobile {
+        match app.session.browse.clone().filter(|_| app.session.source == lightcraft_engine::LibrarySource::Folder) {
+            Some(b) => {
+                let local = app.caches.grid.local(&app.session.catalog, &ids, generation);
+                folder_header(app, ui, &b, &ids, local, &cnt);
+            }
+            None => {
+                library_header(app, ui, &cnt);
+            }
         }
     }
     super::chips::show(app, ui, &chips);
@@ -1399,12 +1404,11 @@ fn reorder_drop(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId, r: Rect
 /// the photo count.
 fn library_header(app: &LightcraftApp, ui: &mut egui::Ui, cnt: &str) -> Rect {
     let t = Tokens::get(ui.ctx());
-    // No celular o cabeçalho respira (56dp, margem de 24 alinhada com a
-    // biblioteca vazia) e a contagem mora numa placa quente; no
-    // desktop, o cabeçalho original de 44dp.
+    // No celular o cabeçalho respira (56dp, margem de 24) e a
+    // contagem mora numa placa do tema; no desktop, o original de 44dp.
     let mobile = crate::mobile_shell::action_dock_height(ui.ctx()) > 0.0;
     let (hr, _) = ui.allocate_exact_size(vec2(ui.available_width(), if mobile { 56.0 } else { 44.0 }), Sense::hover());
-    ui.painter().rect_filled(hr, 0.0, if mobile { egui::Color32::from_rgb(0x0D, 0x0B, 0x09) } else { t.canvas });
+    ui.painter().rect_filled(hr, 0.0, t.canvas);
     let full = crate::i18n::source_title(&app.session);
     // the title gives way to the count: a long album or folder name is trimmed, in full on hover;
     // a count wider than all but the title's ellipsis (a narrow centre pane) is cut, as a Local
@@ -1423,21 +1427,21 @@ fn library_header(app: &LightcraftApp, ui: &mut egui::Ui, cnt: &str) -> Rect {
     let title_rect = ui.painter().text(pos2(hr.left() + margin, hr.center().y), Align2::LEFT_CENTER, &title, font, t.text);
     let mut count_box = Rect::from_min_max(pos2(hr.right() - margin - count_w, hr.top()), pos2(hr.right() - margin, hr.bottom()));
     if mobile {
-        // A contagem ("0 fotos") numa placa quente com fio da marca,
+        // A contagem numa placa do tema original,
         // em vez de texto solto encostado na borda; a placa termina na
         // mesma margem de 24 do título e o texto centra nela.
         let plate = Rect::from_center_size(
             pos2(hr.right() - margin - (count_w + 24.0) / 2.0, hr.center().y),
             vec2(count_w + 24.0, 28.0),
         );
-        ui.painter().rect_filled(plate, 14.0, crate::mobile_shell::FORGE_PLATE);
-        ui.painter().rect_stroke(plate, 14.0, egui::Stroke::new(1.0, crate::mobile_shell::FORGE_STROKE), egui::StrokeKind::Inside);
+        ui.painter().rect_filled(plate, 14.0, t.button);
+        ui.painter().rect_stroke(plate, 14.0, egui::Stroke::new(1.0, t.button_border), egui::StrokeKind::Inside);
         count_box = plate;
     }
     let label = egui::Label::new(
         egui::RichText::new(cnt)
             .font(if mobile { t.semibold(12.5) } else { Tokens::role(ui, TypeRole::Label) })
-            .color(if mobile { crate::mobile_shell::FORGE_INK_DIM } else { t.text_dim }),
+            .color(t.text_dim),
     )
     .truncate()
     .show_tooltip_when_elided(false);

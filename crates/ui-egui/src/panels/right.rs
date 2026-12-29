@@ -84,15 +84,22 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
             }
             return;
         };
-        // the Edit panel's histogram stays above its sliders as they scroll (#2679)
+        // the Edit panel's histogram stays above its sliders as they scroll (#2679).
+        // Na folha do celular ele NÃO fica fixo: o painel tem ~266dp e o
+        // histograma + valores do pixel comiam ~148dp, sobrando uma janela
+        // de rolagem de ~118dp — slider meio visível embaixo do histograma
+        // não respondia ao dedo (o alvo do histograma roubava o press).
+        // Lá dentro ele rola junto, no topo do conteúdo, e a janela inteira
+        // fica pros sliders.
+        let folha = crate::mobile_shell::single_panel(ui.ctx());
         let top = ui.cursor().top();
-        if app.ui.right == RightPanel::Edit && app.ui.histogram {
+        if app.ui.right == RightPanel::Edit && app.ui.histogram && !folha {
             ui.spacing_mut().item_spacing.y = 0.0;
             super::edit::histogram(app, ui, id);
         }
         // under it, also above the scrolling sliders: the values of the pixel under the pointer
         // (Window ▸ Pixel Values) and the scope chosen in Window ▸ Vectorscope
-        if app.ui.right == RightPanel::Edit {
+        if app.ui.right == RightPanel::Edit && !folha {
             ui.spacing_mut().item_spacing.y = 0.0;
             super::scopes::request_frame(app, ui, id);
             if app.ui.pixel_values {
@@ -124,6 +131,17 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         }
         let scrolled = area.show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
+            if folha && app.ui.right == RightPanel::Edit {
+                if app.ui.histogram {
+                    super::edit::histogram(app, ui, id);
+                }
+                super::scopes::request_frame(app, ui, id);
+                if app.ui.pixel_values {
+                    super::pixel_values::show(app, ui, id);
+                }
+                super::scopes::show(app, ui, id);
+                super::scopes::take_panels(app, ui, Rect::from_x_y_ranges(panel_rect.x_range(), panel_rect.top()..=ui.cursor().top()));
+            }
             match app.ui.right {
                 RightPanel::Edit => super::edit::show(app, ui, id),
                 RightPanel::Profiles => super::profiles::show(app, ui, id),
@@ -177,7 +195,8 @@ pub fn header(ui: &mut egui::Ui, title: &str) {
 fn header_rect(ui: &mut egui::Ui, title: &str) -> Rect {
     let t = Tokens::get(ui.ctx());
     let title = crate::i18n::tr(title);
-    let (r, response) = ui.allocate_exact_size(vec2(ui.available_width(), 46.0), Sense::hover());
+    let height = if crate::mobile_shell::single_panel(ui.ctx()) { 52.0 } else { 46.0 };
+    let (r, response) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
     ui.painter().text(
         pos2(r.left() + 24.0, r.center().y + 2.0),
         Align2::LEFT_CENTER,
@@ -199,7 +218,8 @@ fn header_rect(ui: &mut egui::Ui, title: &str) -> Rect {
 /// A panel title that folds its section shut and open again (`section:{id}`; kept in
 /// [`crate::state::UiState::folded_sections`]). Says whether the section is open.
 pub fn fold_header(app: &mut LightcraftApp, ui: &mut egui::Ui, id: &str, title: &str) -> bool {
-    let (_, r) = ui.allocate_space(vec2(ui.available_width(), 46.0));
+    let height = if crate::mobile_shell::single_panel(ui.ctx()) { 52.0 } else { 46.0 };
+    let (_, r) = ui.allocate_space(vec2(ui.available_width(), height));
     let title = crate::i18n::tr(title);
     let resp = crate::panels::detail::host::target(ui, ("fold-header", id), r, crate::panels::detail::host::Target::new(title));
     fold_title(app, ui, id, r, &resp, title)

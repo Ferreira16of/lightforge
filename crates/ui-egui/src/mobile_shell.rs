@@ -14,33 +14,15 @@
 
 use crate::mobile_layout::{self, FormFactor, LayoutPlan};
 
-/// Preto da marca Lightforge.
-pub const FORGE_BLACK: egui::Color32 = egui::Color32::from_rgb(0x05, 0x05, 0x07);
-/// Laranja forja (acento da marca; texto sobre ele é preto, contraste ≥4.5:1).
-pub const FORGE_ORANGE: egui::Color32 = egui::Color32::from_rgb(0xFF, 0x6A, 0x00);
-/// Âmbar forja (segundo tom da marca, destaques pequenos).
-pub const FORGE_AMBER: egui::Color32 = egui::Color32::from_rgb(0xFF, 0xB3, 0x00);
-/// Carvão quente das superfícies da marca (dock de ações, placa da
-/// bigorna, caixa de destaque do Bem-vindo): o preto da marca com o
-/// calor da forja, nunca o cinza neutro do chrome desktop.
-pub const FORGE_COAL: egui::Color32 = egui::Color32::from_rgb(0x14, 0x11, 0x0D);
-/// Placa elevada sobre o carvão (botão secundário, passo numerado).
-pub const FORGE_PLATE: egui::Color32 = egui::Color32::from_rgb(0x24, 0x1C, 0x15);
-/// Borda quente das superfícies da marca.
-pub const FORGE_STROKE: egui::Color32 = egui::Color32::from_rgb(0x3A, 0x2E, 0x22);
-/// Texto claro quente sobre o carvão (contraste >12:1).
-pub const FORGE_INK: egui::Color32 = egui::Color32::from_rgb(0xF2, 0xEA, 0xDE);
-/// Texto secundário quente sobre o carvão (contraste >7:1).
-pub const FORGE_INK_DIM: egui::Color32 = egui::Color32::from_rgb(0xC4, 0xB4, 0xA2);
-/// Texto sobre o laranja forja: o carvão da marca (contraste >6:1).
-pub const FORGE_ON_ORANGE: egui::Color32 = egui::Color32::from_rgb(0x17, 0x13, 0x0E);
+/// Identidade visual: a original do LightCraft (tema/tokens), sem
+/// marca paralela forçada na UI — decisão do Anthony na v12:
+/// bonito + funcional primeiro, cores e estilo do original.
 
 /// Altura do dock de ações (Importar fotos + Câmera manual) em retrato:
 /// respiro de 10dp + botão de 52dp + respiro de 10dp. O dock é parte do
 /// desenho — a shell reserva esta altura acima da navegação inferior e
-/// a barra Java de segurança cobre exatamente o mesmo retângulo (mesmas
-/// cores, mesmos tamanhos), então nada flutua, duplica ou aparece
-/// fantasma através dela.
+/// a barra Java de segurança cobre exatamente o mesmo retângulo, então
+/// nada flutua, duplica ou aparece fantasma através dela.
 pub const ACTION_DOCK_H: f32 = 72.0;
 /// Altura do dock em paisagem de celular: respiro de 8dp + botão de
 /// 48dp + respiro de 8dp (altura é o recurso escasso deitado).
@@ -58,54 +40,6 @@ pub fn action_dock_height(ctx: &egui::Context) -> f32 {
     } else {
         0.0
     }
-}
-
-/// A bigorna da marca, desenhada em vetor (a mesma silhueta do ícone:
-/// mesa larga de pontas afiadas, cintura côncava, base trapezoidal),
-/// preenchida de laranja forja com o fio âmbar na mesa. É a assinatura
-/// visual do Lightforge dentro do app — biblioteca vazia e Bem-vindo
-/// abrem com ela, não com um ícone genérico de foto.
-pub fn paint_anvil(painter: &egui::Painter, rect: egui::Rect) {
-    let p = |x: f32, y: f32| egui::pos2(rect.left() + x * rect.width(), rect.top() + y * rect.height());
-    // Silhueta em pontos normalizados, no sentido horário a partir da
-    // ponta esquerda da mesa. As cinturas são polilinhas curtas que
-    // aproximam a curva côncava do ícone.
-    let outline = [
-        p(0.02, 0.30),
-        p(0.98, 0.30),
-        p(0.87, 0.43),
-        p(0.70, 0.45),
-        p(0.63, 0.53),
-        p(0.62, 0.62),
-        p(0.68, 0.71),
-        p(0.76, 0.76),
-        p(0.87, 0.88),
-        p(0.13, 0.88),
-        p(0.24, 0.76),
-        p(0.32, 0.71),
-        p(0.38, 0.62),
-        p(0.37, 0.53),
-        p(0.30, 0.45),
-        p(0.13, 0.43),
-    ];
-    painter.add(egui::Shape::Path(egui::epaint::PathShape {
-        points: outline.to_vec(),
-        closed: true,
-        fill: FORGE_ORANGE,
-        stroke: egui::epaint::PathStroke::NONE,
-    }));
-    // O fio de luz âmbar sobre a mesa, como no ícone.
-    painter.line_segment([p(0.02, 0.30), p(0.98, 0.30)], egui::Stroke::new((rect.height() * 0.045).max(1.5), FORGE_AMBER));
-}
-
-/// A placa da marca: quadrado de cantos arredondados em carvão quente
-/// com a bigorna centrada — o "avatar" do Lightforge nas telas de
-/// abertura. `side` é o lado da placa em dp.
-pub fn paint_brand_plate(painter: &egui::Painter, rect: egui::Rect) {
-    painter.rect_filled(rect, rect.width() * 0.28, FORGE_PLATE);
-    painter.rect_stroke(rect, rect.width() * 0.28, egui::Stroke::new(1.0, FORGE_STROKE), egui::StrokeKind::Inside);
-    let anvil = egui::Rect::from_center_size(rect.center(), egui::vec2(rect.width() * 0.72, rect.height() * 0.52));
-    paint_anvil(painter, anvil);
 }
 
 /// Safe area real do aparelho, em dp, injetada pelo host (WindowInsets do

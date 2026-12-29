@@ -2726,10 +2726,36 @@ fn export_and_warn(app: &mut LightcraftApp, ctx: &egui::Context, p: &Value) -> R
     Ok(r)
 }
 
-/// The `view.back` command.
+/// The `view.back` command. No celular ele é o botão voltar do
+/// Android e a seta da barra da foto, com cadeia previsível:
+/// diálogo → folha Mais → ferramenta (Recortar/Máscara/…) volta ao
+/// Editar → Estilos/Biblioteca na foto voltam ao Editar/grade →
+/// foto volta à grade. Nunca fecha o app nem pula etapa.
 fn view_back_command(app: &mut LightcraftApp, ctx: &egui::Context) -> Result<Value, String> {
+    let mobile = crate::mobile_shell::single_panel(ctx);
     if app.ui.dialog.is_some() {
         app.ui.dialog = None;
+    } else if mobile && crate::panels::strip::more_open(ctx) {
+        crate::panels::strip::set_more_open(ctx, false);
+    } else if mobile
+        && app.ui.view == ViewMode::Detail
+        && app.ui.right.is_tool()
+        && app.ui.tool.is_empty()
+    {
+        // Ferramenta volta ao painel anterior (Editar), como tocar
+        // no destino dela de novo — sem sair da foto.
+        let tool = app.ui.right;
+        panel(app, ctx, tool, "Edit")?;
+        crate::docking::set_mobile_panel(ctx, Some(crate::docking::Panel::Tools));
+    } else if mobile
+        && app.ui.view == ViewMode::Detail
+        && crate::docking::mobile_panel(app, ctx) == Some(crate::docking::Panel::Presets)
+    {
+        app.ui.presets = false;
+        crate::docking::set_mobile_panel(ctx, Some(crate::docking::Panel::Tools));
+        if app.ui.right == RightPanel::None {
+            app.ui.right = RightPanel::Edit;
+        }
     } else if app.ui.lights_out != crate::state::LightsOut::On {
         app.ui.lights_out = crate::state::LightsOut::On;
     } else if app.ui.keyword_painter.is_some() {

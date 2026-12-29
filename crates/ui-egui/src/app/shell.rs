@@ -125,7 +125,14 @@ pub(super) fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     // reservada de verdade, acima da navegação inferior: o conteúdo
     // nunca mora embaixo dele e a barra Java de segurança cobre o
     // mesmo retângulo no Android.
-    let dock_h = crate::mobile_shell::action_dock_height(ui.ctx());
+    // O dock Importar/Câmera mora na biblioteca (grade/vazia). No
+    // editor ele só roubava altura da foto e duplicava a navegação:
+    // importar continua na Biblioteca e no menu.
+    let dock_h = if app.ui.view.is_grid() {
+        crate::mobile_shell::action_dock_height(ui.ctx())
+    } else {
+        0.0
+    };
     if safe != full || nav_h > 0.0 || dock_h > 0.0 {
         let chrome = crate::theme::Tokens::get(ui.ctx()).chrome;
         ui.painter().rect_filled(full, 0.0, chrome);
@@ -179,7 +186,7 @@ pub(super) fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         // nesta faixa e o dock cobria os três (S8, v9). A altura
         // continua reservada — só o fundo carvão, sem alvo de toque.
         if matches!(app.ui.dialog, Some(crate::state::Dialog::Welcome { .. })) {
-            dock_ui.painter().rect_filled(dock_rect, 0.0, crate::mobile_shell::FORGE_COAL);
+            dock_ui.painter().rect_filled(dock_rect, 0.0, crate::theme::Tokens::get(ui.ctx()).chrome);
         } else {
             crate::panels::strip::show_action_dock(app, &mut dock_ui);
         }
@@ -190,8 +197,19 @@ pub(super) fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         nav_ui.set_clip_rect(nav_rect);
         crate::panels::strip::show_bottom(app, &mut nav_ui);
     }
-    // Lightforge: escolher fotos deslizando (camada sobre o corpo, sem
-    // cobrir a barra inferior; foto e marca são as originais do engine).
+    // Folha Mais por cima do corpo, sem cobrir a navegação inferior
+    // (retrato) nem o rail (paisagem reserva a largura dele).
+    if crate::mobile_shell::single_panel(ui.ctx()) {
+        let reserve = nav_h + dock_h;
+        let sheet_safe = if crate::mobile_shell::phone_landscape(ui.ctx()) {
+            egui::Rect::from_min_max(safe.min, egui::pos2(safe.right() - crate::panels::strip::LANDSCAPE_RAIL_W, safe.bottom()))
+        } else {
+            safe
+        };
+        crate::panels::strip::show_more_sheet(app, ui, sheet_safe, reserve);
+    }
+    // Escolher fotos deslizando (camada sobre o corpo, sem cobrir a
+    // barra inferior; foto e marca são as originais do engine).
     crate::culling::show(app, ui);
 }
 

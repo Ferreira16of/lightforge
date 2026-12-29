@@ -77,19 +77,17 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, rect: Rect) {
 }
 
 /// A biblioteca vazia em janela de celular (retrato ou paisagem): a
-/// tela de abertura do Lightforge, desenhada como tal — placa da
-/// bigorna, título grande à esquerda, os três primeiros passos com os
+/// tela de abertura, desenhada como tal — ícone de fotos original,
+/// título grande à esquerda, os três primeiros passos com os
 /// nomes reais do app (Importe, Revele, Compartilhe) e nenhuma ação
 /// duplicada: quem importa/fotografa é o dock de ações encaixado acima
 /// da navegação inferior. A v8 era um texto pequeno boiando no meio de
 /// um preto vazio, com botão azul genérico e dica de desktop
 /// ("arraste… Ctrl+Shift+I") — reprovada no Galaxy A32.
 fn show_mobile(ui: &mut egui::Ui, t: &Tokens, rect: Rect) {
-    use crate::mobile_shell as forge;
-    // Fundo carvão quente, um tom acima do preto puro: a tela tem
-    // superfície, não um buraco. A foto, quando existir, continua no
-    // canvas neutro do tema (cor se julga em neutro).
-    ui.painter().rect_filled(rect, 0.0, egui::Color32::from_rgb(0x0D, 0x0B, 0x09));
+    // Fundo do canvas original: a tela vazia é a mesma superfície
+    // onde a foto vai morar, sem identidade paralela.
+    ui.painter().rect_filled(rect, 0.0, t.canvas);
     let landscape = rect.width() > rect.height() * 1.4;
     let margin = if landscape { 32.0 } else { 24.0 };
     let content_w = (rect.width() - margin * 2.0).min(if landscape { 820.0 } else { 430.0 });
@@ -136,7 +134,7 @@ fn show_mobile(ui: &mut egui::Ui, t: &Tokens, rect: Rect) {
             ui.label(
                 egui::RichText::new(crate::i18n::tr("or share a photo to Lightforge from your gallery"))
                     .font(t.font(13.0))
-                    .color(forge::FORGE_INK_DIM),
+                    .color(t.text_dim),
             );
         }
     }
@@ -144,17 +142,25 @@ fn show_mobile(ui: &mut egui::Ui, t: &Tokens, rect: Rect) {
 
 /// Placa da bigorna + nome do app e da tela, em caixa alta âmbar.
 fn brand_row(ui: &mut egui::Ui, t: &Tokens) {
-    use crate::mobile_shell as forge;
+    // Placa com o ícone de fotos original + nome da tela: abertura
+    // reconhecível sem forçar marca paralela na UI.
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 14.0;
         let (plate, _) = ui.allocate_exact_size(egui::vec2(52.0, 52.0), egui::Sense::hover());
-        forge::paint_brand_plate(ui.painter(), plate);
+        ui.painter().rect_filled(plate, 14.0, t.button);
+        ui.painter().rect_stroke(plate, 14.0, egui::Stroke::new(1.0, t.button_border), egui::StrokeKind::Inside);
+        crate::icons::paint(
+            ui.painter(),
+            egui::Rect::from_center_size(plate.center(), egui::vec2(28.0, 28.0)),
+            crate::icons::Icon::Photos,
+            t.accent,
+        );
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 3.0;
             ui.add_space(6.0);
-            ui.label(egui::RichText::new("LIGHTFORGE").font(t.semibold(13.0)).color(forge::FORGE_AMBER));
+            ui.label(egui::RichText::new(crate::i18n::tr("Library")).font(t.semibold(15.0)).color(t.text));
             ui.label(
-                egui::RichText::new(crate::i18n::tr("Library").to_uppercase()).font(t.semibold(11.0)).color(forge::FORGE_INK_DIM),
+                egui::RichText::new(crate::i18n::tr("Photos")).font(t.font(12.5)).color(t.text_dim),
             );
         });
     });
@@ -163,10 +169,9 @@ fn brand_row(ui: &mut egui::Ui, t: &Tokens) {
 /// Título e texto da biblioteca vazia, à esquerda, com sistema
 /// tipográfico: 27 semibold / 15,5 regular, respiro de verdade.
 fn title_body(ui: &mut egui::Ui, t: &Tokens, width: f32) {
-    use crate::mobile_shell as forge;
     ui.set_max_width(width);
     ui.label(
-        egui::RichText::new(crate::i18n::tr("Your library is empty")).font(t.semibold(27.0)).color(forge::FORGE_INK),
+        egui::RichText::new(crate::i18n::tr("Your library is empty")).font(t.semibold(27.0)).color(t.text),
     );
     ui.add_space(12.0);
     ui.label(
@@ -174,7 +179,7 @@ fn title_body(ui: &mut egui::Ui, t: &Tokens, width: f32) {
             "Photos you import show up here. Nothing is copied or moved unless you choose to.",
         ))
         .font(t.font(15.5))
-        .color(forge::FORGE_INK_DIM),
+        .color(t.text_dim),
     );
 }
 
@@ -194,7 +199,6 @@ fn steps(ui: &mut egui::Ui, t: &Tokens) {
 }
 
 fn step_row(ui: &mut egui::Ui, t: &Tokens, number: usize, title: &str, body: &str) {
-    use crate::mobile_shell as forge;
     let width = ui.available_width();
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 58.0), egui::Sense::hover());
     let title = crate::i18n::tr(title);
@@ -202,29 +206,28 @@ fn step_row(ui: &mut egui::Ui, t: &Tokens, number: usize, title: &str, body: &st
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::accesskit::Role::Label, true, format!("{number}. {title} — {body}"))
     });
-    ui.painter().rect_filled(rect, 14.0, egui::Color32::from_rgb(0x17, 0x13, 0x0F));
-    ui.painter().rect_stroke(rect, 14.0, egui::Stroke::new(1.0, forge::FORGE_STROKE), egui::StrokeKind::Inside);
-    // Número em círculo de fio laranja: o passo é da forja, não um
-    // marcador genérico de lista.
+    ui.painter().rect_filled(rect, 14.0, t.chrome);
+    ui.painter().rect_stroke(rect, 14.0, egui::Stroke::new(1.0, t.divider), egui::StrokeKind::Inside);
+    // Número em círculo no acento original.
     let centre = egui::pos2(rect.left() + 30.0, rect.center().y);
-    ui.painter().circle_stroke(centre, 14.0, egui::Stroke::new(1.5, forge::FORGE_ORANGE));
+    ui.painter().circle_stroke(centre, 14.0, egui::Stroke::new(1.5, t.accent));
     ui.painter().text(
         centre,
         egui::Align2::CENTER_CENTER,
         number.to_string(),
         t.semibold(14.0),
-        forge::FORGE_AMBER,
+        t.accent,
     );
     let text_x = rect.left() + 58.0;
     let text_w = rect.right() - text_x - 16.0;
-    let title_galley = ui.painter().layout_no_wrap(title.to_string(), t.semibold(15.0), forge::FORGE_INK);
-    let mut job = egui::text::LayoutJob::simple(body.to_string(), t.font(13.0), forge::FORGE_INK_DIM, text_w);
+    let title_galley = ui.painter().layout_no_wrap(title.to_string(), t.semibold(15.0), t.text);
+    let mut job = egui::text::LayoutJob::simple(body.to_string(), t.font(13.0), t.text_dim, text_w);
     job.halign = egui::Align::LEFT;
     let body_galley = ui.painter().layout_job(job);
     let block_h = title_galley.size().y + 3.0 + body_galley.size().y;
     let text_top = rect.center().y - block_h / 2.0;
-    ui.painter().galley(egui::pos2(text_x, text_top), title_galley, forge::FORGE_INK);
-    ui.painter().galley(egui::pos2(text_x, text_top + 21.0), body_galley, forge::FORGE_INK_DIM);
+    ui.painter().galley(egui::pos2(text_x, text_top), title_galley, t.text);
+    ui.painter().galley(egui::pos2(text_x, text_top + 21.0), body_galley, t.text_dim);
 }
 
 /// `show` with its text in the colours of `t`: the Detail view's, on its Loupe Background.

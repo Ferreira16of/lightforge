@@ -259,14 +259,13 @@ fn welcome_body(app: &LightcraftApp, ui: &mut egui::Ui, t: &Tokens, page: &mut u
     });
 }
 
-/// O Bem-vindo em janela de celular: placa da bigorna e página atual no
-/// topo, título grande, texto legível, o "onde fica" numa caixa quente
-/// com fio laranja, progresso em pílula e botões de 52dp com o
-/// Próximo laranja forja levando a largura que sobra. Nada cortado em
-/// 360dp, nada lavado: contraste de verdade em cada linha.
+/// O Bem-vindo em janela de celular: ícone de fotos original e
+/// página atual no topo, título grande, texto legível, o "onde
+/// fica" numa caixa do tema com fio no acento, progresso em pílula
+/// e botões de 52dp com o Próximo no acento original levando a
+/// largura que sobra. Nada cortado em 360dp.
 fn welcome_body_mobile(app: &LightcraftApp, ui: &mut egui::Ui, t: &Tokens, page: &mut usize, close: &mut bool) {
-    use crate::mobile_shell as forge;
-    // O desenho mobile é o do Lightforge: tour Android sempre (sem
+    // O desenho mobile: tour Android sempre (sem
     // página desktop, sem atalho, sem nome LightCraft), mesmo no
     // harness headless que roda em host desktop.
     let host = WelcomeHost::Android;
@@ -288,51 +287,53 @@ fn welcome_body_mobile(app: &LightcraftApp, ui: &mut egui::Ui, t: &Tokens, page:
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 12.0;
         let (plate, _) = ui.allocate_exact_size(egui::vec2(44.0, 44.0), egui::Sense::hover());
-        forge::paint_brand_plate(ui.painter(), plate);
+        ui.painter().rect_filled(plate, 12.0, t.button);
+        ui.painter().rect_stroke(plate, 12.0, egui::Stroke::new(1.0, t.button_border), egui::StrokeKind::Inside);
+        crate::icons::paint(ui.painter(), egui::Rect::from_center_size(plate.center(), egui::vec2(24.0, 24.0)), crate::icons::Icon::Photos, t.accent);
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
             ui.add_space(4.0);
-            ui.label(egui::RichText::new("LIGHTFORGE").font(t.semibold(12.5)).color(forge::FORGE_AMBER));
+            ui.label(egui::RichText::new("LIGHTFORGE").font(t.semibold(12.5)).color(t.accent));
             ui.label(
                 egui::RichText::new(format!("{} {} {}", *page + 1, crate::i18n::tr("of"), pages.len()))
                     .font(t.semibold(11.0))
-                    .color(forge::FORGE_INK_DIM),
+                    .color(t.text_dim),
             );
         });
     });
     ui.add_space(22.0);
-    ui.label(egui::RichText::new(crate::i18n::tr(title)).font(t.semibold(24.0)).color(forge::FORGE_INK));
+    ui.label(egui::RichText::new(crate::i18n::tr(title)).font(t.semibold(24.0)).color(t.text));
     ui.add_space(10.0);
-    ui.label(egui::RichText::new(crate::i18n::tr(text)).font(t.font(15.0)).color(forge::FORGE_INK_DIM));
+    ui.label(egui::RichText::new(crate::i18n::tr(text)).font(t.font(15.0)).color(t.text_dim));
     ui.add_space(18.0);
-    // Onde fica: caixa quente com fio laranja à esquerda. Largura
+    // Onde fica: caixa do tema com fio no acento à esquerda. Largura
     // presa à tela menos margens/padding: o framework oferece mais
     // que o corpo e o diálogo vazava até a borda direita.
     let width = ui.available_width();
-    let mut job = egui::text::LayoutJob::simple(opening.clone(), t.semibold(13.5), forge::FORGE_INK, width - 36.0);
+    let mut job = egui::text::LayoutJob::simple(opening.clone(), t.semibold(13.5), t.text, width - 36.0);
     job.halign = egui::Align::LEFT;
     let galley = ui.painter().layout_job(job);
     let box_h = galley.size().y + 24.0;
     let (box_rect, _) = ui.allocate_exact_size(egui::vec2(width, box_h), egui::Sense::hover());
-    ui.painter().rect_filled(box_rect, 12.0, egui::Color32::from_rgb(0x1D, 0x16, 0x10));
-    ui.painter().rect_stroke(box_rect, 12.0, egui::Stroke::new(1.0, forge::FORGE_STROKE), egui::StrokeKind::Inside);
+    ui.painter().rect_filled(box_rect, 12.0, t.chrome);
+    ui.painter().rect_stroke(box_rect, 12.0, egui::Stroke::new(1.0, t.divider), egui::StrokeKind::Inside);
     ui.painter().rect_filled(
         egui::Rect::from_min_size(box_rect.min + egui::vec2(0.0, 10.0), egui::vec2(3.0, box_h - 20.0)),
         1.5,
-        forge::FORGE_ORANGE,
+        t.accent,
     );
-    ui.painter().galley(box_rect.min + egui::vec2(18.0, 12.0), galley, forge::FORGE_INK);
+    ui.painter().galley(box_rect.min + egui::vec2(18.0, 12.0), galley, t.text);
     ui.add_space(22.0);
-    // Progresso: pílula laranja na página atual, pontos quietos nas outras.
+    // Progresso: pílula no acento na página atual, pontos quietos nas outras.
     let (dots, _) = ui.allocate_exact_size(egui::vec2(width, 8.0), egui::Sense::hover());
     let total_w = pages.len() as f32 * 8.0 + 14.0;
     let mut x = dots.center().x - total_w / 2.0;
     for i in 0..pages.len() {
         if i == *page {
-            ui.painter().rect_filled(egui::Rect::from_min_size(egui::pos2(x, dots.center().y - 3.0), egui::vec2(22.0, 6.0)), 3.0, forge::FORGE_ORANGE);
+            ui.painter().rect_filled(egui::Rect::from_min_size(egui::pos2(x, dots.center().y - 3.0), egui::vec2(22.0, 6.0)), 3.0, t.accent);
             x += 30.0;
         } else {
-            ui.painter().circle_filled(egui::pos2(x + 3.0, dots.center().y), 3.0, egui::Color32::from_rgb(0x5A, 0x4C, 0x3E));
+            ui.painter().circle_filled(egui::pos2(x + 3.0, dots.center().y), 3.0, t.divider);
             x += 14.0;
         }
     }
@@ -371,7 +372,7 @@ enum WelcomeButton {
     Ghost,
 }
 
-/// Um botão do Bem-vindo mobile, pintado na marca com os mesmos ids de
+/// Um botão do Bem-vindo mobile, no tema original, com os mesmos ids de
 /// automação do desenho desktop.
 fn welcome_button(
     ui: &mut egui::Ui,
@@ -382,7 +383,6 @@ fn welcome_button(
     kind: WelcomeButton,
     enabled: bool,
 ) -> bool {
-    use crate::mobile_shell as forge;
     let sense = if enabled { egui::Sense::click() } else { egui::Sense::hover() };
     let response = ui.interact(rect, egui::Id::unique(id), sense);
     if !ui.is_sizing_pass() && !craft::ui::runtime::measure::active(ui.ctx()) {
@@ -391,21 +391,21 @@ fn welcome_button(
     response.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Button, enabled, label));
     let pressed = enabled && response.is_pointer_button_down_on();
     let (fill, ink) = match (kind, enabled, pressed) {
-        (WelcomeButton::Primary, _, true) => (egui::Color32::from_rgb(0xD3, 0x54, 0x00), forge::FORGE_ON_ORANGE),
-        (WelcomeButton::Primary, _, false) => (forge::FORGE_ORANGE, forge::FORGE_ON_ORANGE),
-        (WelcomeButton::Secondary, true, true) => (egui::Color32::from_rgb(0x33, 0x28, 0x1D), forge::FORGE_INK),
-        (WelcomeButton::Secondary, true, false) => (forge::FORGE_PLATE, forge::FORGE_INK),
-        (WelcomeButton::Secondary, false, _) => (egui::Color32::from_rgb(0x1A, 0x15, 0x11), egui::Color32::from_rgb(0x6E, 0x60, 0x52)),
-        (WelcomeButton::Ghost, _, _) => (egui::Color32::TRANSPARENT, forge::FORGE_INK_DIM),
+        (WelcomeButton::Primary, _, true) => (t.accent.gamma_multiply(0.85), t.on_accent),
+        (WelcomeButton::Primary, _, false) => (t.accent, t.on_accent),
+        (WelcomeButton::Secondary, true, true) => (t.pressed, t.text),
+        (WelcomeButton::Secondary, true, false) => (t.button, t.text),
+        (WelcomeButton::Secondary, false, _) => (t.button, t.text_disabled),
+        (WelcomeButton::Ghost, _, _) => (egui::Color32::TRANSPARENT, t.text_dim),
     };
     if fill != egui::Color32::TRANSPARENT {
         ui.painter().rect_filled(rect, 14.0, fill);
     }
     if kind == WelcomeButton::Secondary && enabled {
-        ui.painter().rect_stroke(rect, 14.0, egui::Stroke::new(1.0, forge::FORGE_STROKE), egui::StrokeKind::Inside);
+        ui.painter().rect_stroke(rect, 14.0, egui::Stroke::new(1.0, t.divider), egui::StrokeKind::Inside);
     }
     if response.has_focus() {
-        ui.painter().rect_stroke(rect.expand(2.0), 16.0, egui::Stroke::new(2.0, forge::FORGE_AMBER), egui::StrokeKind::Outside);
+        ui.painter().rect_stroke(rect.expand(2.0), 16.0, egui::Stroke::new(2.0, t.accent), egui::StrokeKind::Outside);
     }
     let galley = ui.painter().layout_no_wrap(label.to_string(), t.semibold(15.0), ink);
     ui.painter().galley(rect.center() - galley.size() / 2.0, galley, ink);
@@ -767,7 +767,7 @@ fn shell(app: &mut LightcraftApp, host: &mut egui::Ui, blocked: bool) {
             .show(&ctx, |ui| {
                 egui::Frame::new()
                     .fill(egui::Color32::from_rgb(0x17, 0x13, 0x0F))
-                    .stroke(egui::Stroke::new(1.0, crate::mobile_shell::FORGE_STROKE))
+                    .stroke(egui::Stroke::new(1.0, t.divider))
                     .corner_radius(20.0)
                     .inner_margin(egui::Margin::same(22))
                     .show(ui, |ui| {

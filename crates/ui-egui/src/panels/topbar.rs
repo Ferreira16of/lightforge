@@ -37,17 +37,10 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     // beneath, in a slot reserved before the bar's own shapes.
     let sheet = app.integrated_titlebar && !app.window_is_fullscreen && app.ui.dialog.is_some();
     let slot = sheet.then(|| ui.ctx().layer_painter(ui.layer_id()).add(egui::Shape::Noop));
-    // Compacto = celular (retrato estreito ou paisagem de celular): a
-    // barra é superfície da marca (carvão quente, como o dock e a
-    // navegação inferior), não o cinza neutro do desktop.
+    // Compacto = celular (retrato estreito ou paisagem de celular):
+    // mesma superfície do tema original, como o dock e a navegação.
     let compact = ui.max_rect().width() < 700.0 || crate::mobile_shell::phone_landscape(ui.ctx());
-    let fill = if sheet {
-        egui::Color32::TRANSPARENT
-    } else if compact {
-        crate::mobile_shell::FORGE_COAL
-    } else {
-        t.chrome
-    };
+    let fill = if sheet { egui::Color32::TRANSPARENT } else { t.chrome };
     // Lightforge: barra mais alta em janela de toque (alvo ≥48dp); no
     // desktop largo, a altura original do tema.
     let bar_h = crate::mobile_shell::top_bar_height(ui.ctx()).unwrap_or(t.top_bar_h);
@@ -76,7 +69,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
             // primário do dock de ações (duplicar o + na barra era o
             // desenho apertado e truncado da v8 em 360dp).
             let sr = if compact {
-                let left = full.left() + 112.0;
+                let left = full.left() + 60.0;
                 let right = (full.right() - 100.0).min(left + 420.0).max(left + 72.0);
                 Rect::from_min_max(pos2(left, full.center().y - 20.0), pos2(right, full.center().y + 20.0))
             } else {
@@ -86,10 +79,19 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
             if app.integrated_titlebar {
                 window_handle(ui, bar);
             }
-            nav_buttons(app, ui, search_left, compact);
-            search_field(app, ui, &t, sr, compact);
-            filter_button(app, ui, &t, sr, compact);
-            let x = right_icons(app, ui, &t, full, compact);
+            // Na foto (detalhe e afins), a barra é contextual: voltar
+            // previsível + nome da foto + Exportar nomeado. Busca e
+            // filtro são da biblioteca; na foto só roubavam atenção.
+            let compact_photo = compact && !app.ui.view.is_grid();
+            let x = if compact_photo {
+                photo_bar(app, ui, &t, full);
+                full.left()
+            } else {
+                nav_buttons(app, ui, search_left, compact);
+                search_field(app, ui, &t, sr, compact);
+                filter_button(app, ui, &t, sr, compact);
+                right_icons(app, ui, &t, full, compact)
+            };
             if !compact {
                 appearance_button(app, ui, &t, full, x);
             } else {
@@ -97,7 +99,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
                 ui.painter().hline(
                     Rect::from_min_max(pos2(full.left() - left as f32, full.top()), pos2(full.right() + 12.0, full.bottom())).x_range(),
                     full.bottom() - 0.5,
-                    egui::Stroke::new(1.0, crate::mobile_shell::FORGE_STROKE),
+                    egui::Stroke::new(1.0, t.divider),
                 );
             }
         });
@@ -108,67 +110,113 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
 
 /// Sidebar toggle, back/forward and, without a native menu bar, the in-window menus.
 fn nav_buttons(app: &mut LightcraftApp, ui: &mut egui::Ui, search_left: f32, compact: bool) {
+    // Compacto (biblioteca): só o menu. O botão de painel lateral
+    // duplicava o destino Biblioteca da navegação inferior.
+    if compact {
+        ui.horizontal_centered(|ui| {
+            if !app.native_menu {
+                crate::menubar::show_in_window(app, ui, 56.0);
+            }
+        });
+        return;
+    }
     ui.horizontal_centered(|ui| {
         let gap = craft::ui::runtime::env::Env::of(ui).tokens.space.gap;
         ui.spacing_mut().item_spacing.x = gap.inline;
-        // Alvo de toque de 48dp no compacto; 30dp só no desktop largo.
-        let side = if compact {
-            48.0
-        } else if crate::mobile_shell::top_bar_height(ui.ctx()).is_some() {
-            44.0
-        } else {
-            30.0
-        };
-        // No compacto, a biblioteca aberta mora numa placa quente com
-        // fio laranja embaixo — a placa azul do tema desktop era o
-        // elemento mais estranho da tela no A32.
-        if compact && app.ui.left_panel {
-            let plate = Rect::from_min_size(ui.cursor().min, vec2(side, side)).shrink(4.0);
-            ui.painter().rect_filled(plate, 12.0, crate::mobile_shell::FORGE_PLATE);
-            ui.painter().rect_stroke(plate, 12.0, egui::Stroke::new(1.0, crate::mobile_shell::FORGE_STROKE), egui::StrokeKind::Inside);
-            ui.painter().hline(
-                egui::Rangef::new(plate.center().x - 8.0, plate.center().x + 8.0),
-                plate.bottom() - 4.0,
-                egui::Stroke::new(2.0, crate::mobile_shell::FORGE_ORANGE),
-            );
-        }
+        let side = if crate::mobile_shell::top_bar_height(ui.ctx()).is_some() { 44.0 } else { 30.0 };
         if icon_button(
             ui,
             "sidebar",
             Icon::Sidebar,
             vec2(side, side),
-            app.ui.left_panel && !compact,
+            app.ui.left_panel,
             true,
             crate::i18n::tr("Show/hide My Photos panel"),
         )
         .clicked()
+            && let Err(error) = app.run("view.leftPanel", json!({}))
         {
-            // No retrato, o botão da biblioteca mostra a folha Biblioteca
-            // (não alterna e some com ela); fora dele, o alternar original.
-            if crate::mobile_shell::bottom_nav(ui.ctx()) {
-                crate::docking::set_mobile_panel(ui.ctx(), Some(crate::docking::Panel::Library));
-                if !app.ui.left_panel {
-                    let _ = app.run("view.leftPanel", json!({}));
-                }
-            } else if let Err(error) = app.run("view.leftPanel", json!({})) {
-                app.toast_error(ui.ctx(), error);
-            }
+            app.toast_error(ui.ctx(), error);
         }
-        if !compact {
-            ui.add_space(gap.item);
-            if icon_button(ui, "back", Icon::Back, vec2(side, side), false, true, crate::i18n::tr("Back")).clicked() {
-                let _ = app.run("view.back", json!({}));
-            }
-            icon_button(ui, "forward", Icon::Forward, vec2(side, side), false, false, crate::i18n::tr("Forward"));
+        ui.add_space(gap.item);
+        if icon_button(ui, "back", Icon::Back, vec2(side, side), false, true, crate::i18n::tr("Back")).clicked() {
+            let _ = app.run("view.back", json!({}));
         }
+        icon_button(ui, "forward", Icon::Forward, vec2(side, side), false, false, crate::i18n::tr("Forward"));
         if !app.native_menu {
-            // no native menu bar (web, Windows, Linux): menus in the top bar;
-            // no compacto eles recolhem no título "Menu" (framework)
             ui.add_space(gap.item);
-            let room = if compact { 56.0 } else { search_left - ui.cursor().left() - 16.0 };
+            let room = search_left - ui.cursor().left() - 16.0;
             crate::menubar::show_in_window(app, ui, room);
         }
     });
+}
+
+/// Barra da foto no compacto: voltar (sempre para a biblioteca, pelo
+/// mesmo `view.back` do botão voltar do Android), nome do arquivo
+/// truncado no meio se precisar, e Exportar nomeado — nunca ícone
+/// mudo para a ação que fecha o fluxo.
+fn photo_bar(app: &mut LightcraftApp, ui: &mut egui::Ui, t: &Tokens, full: Rect) {
+    let back_rect = Rect::from_min_size(pos2(full.left(), full.center().y - 24.0), vec2(48.0, 48.0));
+    let back = ui.interact(back_rect, egui::Id::unique("topbar-back"), egui::Sense::click());
+    crate::widgets::register_response("topbar:back", back_rect, &back);
+    back.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, crate::i18n::tr("Back to library")));
+    if back.is_pointer_button_down_on() {
+        ui.painter().rect_filled(back_rect.shrink(4.0), 12.0, t.pressed);
+    }
+    paint(ui.painter(), Rect::from_center_size(back_rect.center(), vec2(24.0, 24.0)), Icon::Back, t.text);
+    if back.clicked() {
+        let _ = app.run("view.back", json!({}));
+    }
+    // Exportar nomeado à direita.
+    let label = crate::i18n::tr("Export");
+    let galley = ui.painter().layout_no_wrap(label.to_string(), t.semibold(15.0), t.on_accent);
+    let export_w = galley.size().x + 52.0;
+    let export_rect = Rect::from_min_size(pos2(full.right() - export_w, full.center().y - 20.0), vec2(export_w, 40.0));
+    let has_photo = app.session.active().is_some();
+    let export = ui.interact(export_rect, egui::Id::unique("topbar-export"), egui::Sense::click());
+    crate::widgets::register_response("topbar:export", export_rect, &export);
+    export.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Button, has_photo, label));
+    let fill = if !has_photo {
+        t.button
+    } else if export.is_pointer_button_down_on() {
+        t.accent.gamma_multiply(0.85)
+    } else {
+        t.accent
+    };
+    let ink = if has_photo { t.on_accent } else { t.text_disabled };
+    ui.painter().rect_filled(export_rect, 12.0, fill);
+    paint(
+        ui.painter(),
+        Rect::from_center_size(pos2(export_rect.left() + 22.0, export_rect.center().y), vec2(18.0, 18.0)),
+        Icon::Share,
+        ink,
+    );
+    let galley = ui.painter().layout_no_wrap(label.to_string(), t.semibold(15.0), ink);
+    ui.painter().galley(pos2(export_rect.left() + 36.0, export_rect.center().y - galley.size().y / 2.0), galley, ink);
+    if export.clicked() && has_photo {
+        if let Err(e) = app.run("dialog.export", json!({})) {
+            app.toast_error(ui.ctx(), e);
+        }
+    }
+    // Nome da foto entre voltar e exportar, uma linha, sem invadir.
+    let name = app
+        .session
+        .active()
+        .and_then(|id| app.session.catalog.photo(id))
+        .map(|photo| photo.file_name.clone())
+        .unwrap_or_default();
+    if !name.is_empty() {
+        let room = (export_rect.left() - back_rect.right() - 16.0).max(0.0);
+        let mut shown = name.clone();
+        let mut galley = ui.painter().layout_no_wrap(shown.clone(), t.semibold(15.0), t.text);
+        while galley.size().x > room && shown.chars().count() > 8 {
+            shown.pop();
+            galley = ui.painter().layout_no_wrap(format!("{shown}…"), t.semibold(15.0), t.text);
+        }
+        if room > 40.0 {
+            ui.painter().galley(pos2(back_rect.right() + 8.0, full.center().y - galley.size().y / 2.0), galley, t.text);
+        }
+    }
 }
 
 /// The centred search field: the framework's search field (glyph, placeholder, clear part, focus ring).

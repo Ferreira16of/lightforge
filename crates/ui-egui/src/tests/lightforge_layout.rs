@@ -7,8 +7,9 @@
 //! pasta, grava um PNG de cada caso para conferência visual.
 
 use crate::headless::Headless;
-use crate::state::Dialog;
+use crate::state::{Dialog, RightPanel, ViewMode};
 use crate::{LightcraftApp, Services};
+use serde_json::json;
 use std::time::Duration;
 
 fn app_vazio() -> LightcraftApp {
@@ -96,10 +97,11 @@ fn biblioteca_vazia_mobile_dock_encaixado_e_pt_br() {
             assert!((importar.bottom() + 8.0 - (size[1] - 16.0)).abs() < 1.5, "dock na base da safe area: {importar:?}");
         }
         let textos = h.painted_text().join("\n");
-        for esperado in ["Sua biblioteca está vazia", "Importar fotos", "Câmera manual", "Todas as fotos"] {
+        for esperado in ["Sua biblioteca está vazia", "Importar fotos", "Câmera manual", "Biblioteca", "Estilos", "Editar", "Recortar", "Máscara", "Mais"] {
             assert!(textos.contains(esperado), "{nome}: falta {esperado:?} em:\n{textos}");
         }
-        for proibido in ["Ctrl+Shift", "arraste", "No photos", "Your library"] {
+        // Sem duplicação de título nem rótulo truncado da nav antiga.
+        for proibido in ["Ctrl+Shift", "arraste", "No photos", "Your library", "Todas as fotos", "Predefiniç"] {
             assert!(!textos.contains(proibido), "{nome}: texto proibido {proibido:?} em:\n{textos}");
         }
         // Sem duplicação: um único Importar fotos tocável na tela.
@@ -159,4 +161,140 @@ fn bem_vindo_mobile_botoes_grandes_e_dentro_da_tela() {
             assert!(!textos.contains(proibido), "{nome}: texto proibido {proibido:?} em:\n{textos}");
         }
     }
+}
+
+/// Cena com fotos (biblioteca demo do próprio app) numa tela dada:
+/// grade, editor, predefinições, recortar, máscaras ou exportar.
+fn cena_fotos(size: [f32; 2], tela: &str) -> Headless {
+    let mut app = LightcraftApp::new(lightcraft_engine::Session::with_demo(), Services { png: None, ..Default::default() });
+    app.ui.language = crate::i18n::Locale::PtBr;
+    app.ui.settings.gpu = false;
+    app.ui.left_panel = true;
+    match tela {
+        "grade" => {
+            app.ui.view = ViewMode::PhotoGrid;
+            app.ui.right = RightPanel::None;
+        }
+        "editor" => {
+            app.ui.view = ViewMode::Detail;
+            app.ui.right = RightPanel::Edit;
+        }
+        "presets" => {
+            app.ui.view = ViewMode::Detail;
+            app.ui.right = RightPanel::Edit;
+            app.ui.presets = true;
+        }
+        "recortar" => {
+            app.ui.view = ViewMode::Detail;
+            app.ui.right = RightPanel::Crop;
+        }
+        "mascaras" => {
+            app.ui.view = ViewMode::Detail;
+            app.ui.right = RightPanel::Masking;
+        }
+        "mais" => {
+            app.ui.view = ViewMode::Detail;
+            app.ui.right = RightPanel::Edit;
+        }
+        "exportar" => {
+            app.ui.view = ViewMode::Detail;
+            app.ui.right = RightPanel::Edit;
+            let _ = app.run("dialog.export", json!({}));
+        }
+        outra => panic!("tela desconhecida: {outra}"),
+    }
+    let mut h = Headless::new(app, size, 1.0);
+    crate::mobile_shell::set_safe_insets(
+        &h.view.ctx,
+        crate::mobile_shell::SafeInsets { top: 24.0, bottom: 16.0, left: 0.0, right: 0.0 },
+    );
+    if tela == "mais" {
+        crate::panels::strip::set_more_open(&h.view.ctx, true);
+    }
+    if tela == "presets" {
+        // Mesmo caminho do toque em Estilos na navegação: a folha
+        // aponta para Predefinições (sem isso Ferramentas vence e o
+        // print de presets sai idêntico ao do editor — v12).
+        crate::docking::set_mobile_panel(&h.view.ctx, Some(crate::docking::Panel::Presets));
+    }
+    h.step();
+    h.settle(Duration::from_secs(30));
+    h.step();
+    h
+}
+
+/// Prints de todas as telas principais nos três tamanhos de prova.
+/// Rodar com `LIGHTFORGE_PRINTS_DIR=<pasta> cargo test -p
+/// lightcraft-ui-egui --lib prints_todas -- --ignored --nocapture`.
+/// Não roda na suíte normal: renderizar a demo em 12 cenas é lento e
+/// o que ele guarda é a conferência visual, feita abrindo os PNGs.
+#[test]
+#[ignore = "prints visuais: rodar com LIGHTFORGE_PRINTS_DIR"]
+fn prints_todas_as_telas() {
+    for (size, sufixo) in [([411.0, 914.0], "411x914"), ([360.0, 740.0], "360x740"), ([914.0, 411.0], "914x411")] {
+        for tela in ["grade", "editor", "presets", "recortar", "mascaras", "mais", "exportar"] {
+            let h = cena_fotos(size, tela);
+            gravar_print(&h, &format!("{tela}-{sufixo}"));
+            println!("{tela}-{sufixo} textos: {:?}", h.painted_text());
+        }
+    }
+}
+
+/// Navegação v12 com foto: editor sem dock Importar/Câmera (ele mora
+/// na biblioteca), voltar da barra da foto presente, folha Mais com
+/// linhas grandes, rail rotulado na paisagem e cadeia do voltar
+/// previsível (ferramenta → Editar → grade).
+#[test]
+fn navegacao_v12_editor_mais_e_voltar() {
+    let h = cena_fotos([411.0, 914.0], "editor");
+    assert!(
+        !h.app.widgets.iter().any(|(id, _)| id == "dock:import" || id == "dock:camera"),
+        "dock de importar não mora no editor"
+    );
+    // A pílula Escolher fotos é da grade: no editor ela flutuava
+    // sobre as ferramentas (prints v12).
+    assert!(
+        !h.app.widgets.iter().any(|(id, _)| id == "button:choosePhotos"),
+        "pílula Escolher fotos não mora no editor"
+    );
+    let h = cena_fotos([411.0, 914.0], "grade");
+    dentro(rect(&h, "button:choosePhotos"), [411.0, 914.0], "button:choosePhotos");
+    let h = cena_fotos([411.0, 914.0], "presets");
+    let textos = h.painted_text().join("\n");
+    assert!(textos.contains("Predefinições"), "presets abre Predefinições, não o editor:\n{textos}");
+    dentro(rect(&h, "topbar:back"), [411.0, 914.0], "topbar:back");
+    dentro(rect(&h, "topbar:export"), [411.0, 914.0], "topbar:export");
+    for id in ["library", "presets", "edit", "crop", "masking", "more"] {
+        dentro(rect(&h, &format!("bottomnav:{id}")), [411.0, 914.0], id);
+    }
+    let textos = h.painted_text().join("\n");
+    for esperado in ["Biblioteca", "Estilos", "Editar", "Recortar", "Máscara", "Mais", "Exportar"] {
+        assert!(textos.contains(esperado), "editor: falta {esperado:?} em:\n{textos}");
+    }
+
+    let h = cena_fotos([411.0, 914.0], "mais");
+    for id in ["more:remove", "more:redeye", "more:versions", "more:activity", "more:keywords", "more:info", "more:export", "more:settings"] {
+        let r = rect(&h, id);
+        dentro(r, [411.0, 914.0], id);
+        assert!(r.height() >= 48.0, "{id} abaixo do alvo de toque: {r:?}");
+    }
+    let textos = h.painted_text().join("\n");
+    for esperado in ["Mais ferramentas", "Remover", "Olhos vermelhos", "Versões", "Histórico", "Palavras-chave", "Informações", "Exportar foto", "Configurações"] {
+        assert!(textos.contains(esperado), "mais: falta {esperado:?} em:\n{textos}");
+    }
+
+    // Paisagem: rail rotulado à direita, sem barra inferior.
+    let h = cena_fotos([914.0, 411.0], "editor");
+    for id in ["library", "presets", "edit", "crop", "masking", "more"] {
+        dentro(rect(&h, &format!("railnav:{id}")), [914.0, 411.0], id);
+    }
+    assert!(!h.app.widgets.iter().any(|(id, _)| id.starts_with("bottomnav:")), "paisagem sem barra inferior");
+
+    // Voltar: Máscara → Editar (continua na foto) → grade.
+    let mut h = cena_fotos([411.0, 914.0], "mascaras");
+    h.app.run("view.back", json!({})).expect("voltar da máscara");
+    assert_eq!(h.app.ui.view, ViewMode::Detail, "voltar da ferramenta fica na foto");
+    assert_ne!(h.app.ui.right, RightPanel::Masking, "voltar sai da máscara");
+    h.app.run("view.back", json!({})).expect("voltar do editor");
+    assert!(h.app.ui.view.is_grid(), "segundo voltar vai à grade: {:?}", h.app.ui.view);
 }

@@ -156,6 +156,7 @@ mod sidebar_folders_import;
 mod sidebar_reveal;
 mod slider_cancel;
 mod slider_reset;
+mod slider_toque;
 mod slideshow;
 mod smart_count;
 mod solo_sections;
