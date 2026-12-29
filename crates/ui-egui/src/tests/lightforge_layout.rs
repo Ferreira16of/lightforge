@@ -298,3 +298,39 @@ fn navegacao_v12_editor_mais_e_voltar() {
     h.app.run("view.back", json!({})).expect("voltar do editor");
     assert!(h.app.ui.view.is_grid(), "segundo voltar vai à grade: {:?}", h.app.ui.view);
 }
+
+/// v13 (lab S8 v12): aviso "Entendi" uma vez só — dispensado, o mesmo
+/// texto não volta a cobrir o editor.
+#[test]
+fn aviso_entendi_uma_vez_so() {
+    let mut h = cena_fotos([411.0, 914.0], "editor");
+    h.app.ui.toast = Some(("Foto importada".to_string(), f64::MAX, None));
+    h.step();
+    let textos = h.painted_text().join("\n");
+    assert!(textos.contains("Foto importada"), "aviso aparece:\n{textos}");
+    gravar_print(&h, "editor-aviso-411x914");
+    let toast = rect(&h, "toast");
+    let centro = toast.center();
+    h.events.push(egui::Event::PointerMoved(centro));
+    h.events.push(egui::Event::PointerButton {
+        pos: centro,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.step();
+    h.events.push(egui::Event::PointerButton {
+        pos: centro,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.step();
+    assert!(h.app.ui.toast.is_none(), "toque dispensa o aviso");
+    // Mesmo texto de novo: não reaparece sobre o conteúdo.
+    h.app.ui.toast = Some(("Foto importada".to_string(), f64::MAX, None));
+    h.step();
+    let textos = h.painted_text().join("\n");
+    assert!(!textos.contains("Foto importada"), "aviso dispensado não volta:\n{textos}");
+    gravar_print(&h, "editor-sem-aviso-411x914");
+}
