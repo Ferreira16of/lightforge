@@ -22,10 +22,7 @@ use crate::biblioteca::{
     limpar_part_orfaos, nome_temporario_unico, planejar_exportacao,
     sanitizar_copia_compartilhamento, verificar_compartilhamento_seguro,
 };
-use crate::fila_backup::{
-    DestinoExportacao, FilaExportacao, TrabalhoExportacao, com_fila_exclusiva, exportar_backup,
-    importar_backup,
-};
+use crate::fila_backup::{FilaExportacao, com_fila_exclusiva, exportar_backup, importar_backup};
 
 /// Evento para a UI drenar a cada frame.
 pub enum EventoPonte {
@@ -274,42 +271,15 @@ fn inicializar_interno(app: &AndroidApp) -> Option<PathBuf> {
             let biblioteca = dir.join("biblioteca");
             *travar(&DIR_BIBLIOTECA) = Some(biblioteca.clone());
             let retorno = biblioteca.clone();
-            // Abertura: limpa .part órfãos e retoma só a galeria.
-            // Compartilhar pendente nunca reabre o chooser sozinho.
-            spawn_protegido("retomar exportações pendentes", move || {
+            // Abertura: limpa .part órfãos e cancela a fila antiga
+            // (v18: pendente antigo exportaria o original sem ajuste).
+            spawn_protegido("limpar exportações antigas", move || {
                 limpar_part_orfaos(&biblioteca.join("tmp"));
                 limpar_part_orfaos(&biblioteca);
                 if let Some(cache) = dir_cache_compartilhar() {
                     limpar_part_orfaos(&cache);
                 }
-                com_fila_exclusiva(|| {
-                    match FilaExportacao::carregar(&biblioteca) {
-                        Ok(mut fila) => {
-                            match fila.cancelar_compartilhamentos_pendentes(&biblioteca) {
-                                Ok(n) if n > 0 => mensagem(format!(
-                                    "{n} compartilhamento(s) nao foram retomados sozinhos. Toque em Compartilhar de novo."
-                                )),
-                                Ok(_) => {}
-                                Err(e) => mensagem(e.texto()),
-                            }
-                            if fila.pendentes() > 0 {
-                                mensagem(format!(
-                                    "Retomando {} exportacao(oes) para a galeria que ficaram pendentes.",
-                                    fila.pendentes()
-                                ));
-                                match fila.processar_destino(
-                                    &biblioteca,
-                                    DestinoExportacao::Galeria,
-                                    executar_trabalho,
-                                ) {
-                                    Ok(mensagens) => mensagens.into_iter().for_each(mensagem),
-                                    Err(e) => mensagem(e.texto()),
-                                }
-                            }
-                        }
-                        Err(e) => mensagem(e.texto()),
-                    }
-                });
+                cancelar_fila_antiga();
             });
             Some(retorno)
         }
@@ -662,249 +632,112 @@ fn importar_uma(dir: &std::path::Path, uri: &str) -> Result<FotoImportada, ErroB
     importar_arquivo_temporario(dir, &tmp, &nome, mime)
 }
 
-/// Tetos da cópia de compartilhamento (decode inteiro em RAM). 150 MP em
-/// RGBA são ~600 MB só de pixels, fora a segunda cópia do `to_srgb8` e o
-/// encode: num celular isso é o sistema matando o app (OOM, sem panic e
-/// sem mensagem). 60 MP cobre foto de celular/câmera comum com folga;
-/// acima disso a recusa é pt-BR acionável, não crash.
-const LIMITE_COPIA_BYTES: u64 = 128 * 1024 * 1024;
-const LIMITE_COPIA_PIXELS: u64 = 60_000_000;
-
-/// Prepara a cópia que sai do app: **nunca o original byte a byte**.
-/// JPEG/PNG/WebP passam primeiro pelo sanitizador estrito (magic, truncado
-/// e metadado comprimido recusados/removidos) e depois são re-encodados
-/// pelo engine de codecs a partir dos pixels, sem metadado nenhum.
-/// TIFF/GIF/BMP/JXL/PSD idem via decode do engine para JPEG/PNG.
-/// RAW/HEIC que o engine não decodifica aqui: fail-closed com ação.
-fn preparar_copia_segura(foto: &FotoImportada) -> Result<(Vec<u8>, &'static str), ErroBiblioteca> {
-    let meta = std::fs::metadata(&foto.caminho)
-        .map_err(|_| ErroBiblioteca::ArquivoSumiu(foto.nome_original.clone()))?;
-    if meta.len() == 0 {
-        return Err(ErroBiblioteca::ArquivoVazio(foto.nome_original.clone()));
-    }
-    if meta.len() > LIMITE_COPIA_BYTES {
-        return Err(ErroBiblioteca::LocalizacaoNaoVerificavel(
-            "arquivo grande demais para a cópia segura".into(),
-        ));
-    }
-    let originais = std::fs::read(&foto.caminho)
-        .map_err(|_| ErroBiblioteca::ArquivoSumiu(foto.nome_original.clone()))?;
-    let opcoes = OpcoesCompartilhamento::default();
-    let real = detectar_formato_magic(&originais);
-    let base = match real {
-        Some("jpg" | "png" | "webp") => {
-            sanitizar_copia_compartilhamento(&originais, real.unwrap_or(""), opcoes)?.0
-        }
-        _ => originais,
-    };
-    let decodificada = lightcraft_codecs::decode(
-        &base,
-        lightcraft_codecs::DecodeOptions { max_size: None, max_pixels: LIMITE_COPIA_PIXELS },
-    )
-    .map_err(|_| {
-        ErroBiblioteca::LocalizacaoNaoVerificavel(
-            foto.caminho
-                .extension()
-                .map(|e| e.to_string_lossy().into_owned())
-                .unwrap_or_else(|| "foto".into()),
-        )
-    })?;
-    let orientacao = decodificada.orientation;
-    let tem_alpha = decodificada.has_alpha;
-    let mut pixels = decodificada.to_srgb8();
-    aplicar_orientacao(&mut pixels, orientacao);
-    let imagem = lightcraft_codecs::EncodeImage::rgba8(&pixels);
-    let meta_vazia = lightcraft_codecs::EncodeMeta::default();
-    let (bytes, ext) = match real {
-        Some("png") => (
-            lightcraft_codecs::encode_png(&imagem, &meta_vazia),
-            "png",
-        ),
-        Some("webp") => (
-            lightcraft_codecs::encode_webp_lossless(&imagem, &meta_vazia),
-            "webp",
-        ),
-        _ if tem_alpha => (lightcraft_codecs::encode_png(&imagem, &meta_vazia), "png"),
-        _ => (
-            lightcraft_codecs::encode_jpeg(
-                &imagem,
-                92,
-                lightcraft_codecs::ChromaSubsampling::S420,
-                &meta_vazia,
-            ),
-            "jpg",
-        ),
-    };
-    let bytes = bytes.map_err(|e| ErroBiblioteca::Io(format!("re-encode da cópia segura: {e}")))?;
-    // A cópia final confere na guarda antes de qualquer saída.
-    verificar_compartilhamento_seguro(&bytes, ext, opcoes)?;
-    if detectar_formato_magic(&bytes) != Some(ext) {
-        return Err(ErroBiblioteca::LocalizacaoNaoVerificavel(ext.into()));
-    }
-    Ok((bytes, ext))
-}
-
-/// Aplica a orientação EXIF aos pixels (o re-encode não carrega EXIF,
-/// então a rotação tem de estar nos pixels, não no metadado removido).
-fn aplicar_orientacao(img: &mut lightcraft_raster::Rgba8, orientacao: u16) {
-    if !(2..=8).contains(&orientacao) {
-        return;
-    }
-    let (w, h) = (img.width, img.height);
-    // Dimensão incoerente com os dados não vira index panic (com abort,
-    // derrubava o app): sem rotação, a cópia segue como veio.
-    let Some(total) = w.checked_mul(h) else { return };
-    if total == 0 || img.data.len() != total {
-        return;
-    }
-    let (nw, nh) = if orientacao >= 5 { (h, w) } else { (w, h) };
-    let mut saida = vec![[0u8; 4]; total];
-    for y in 0..h {
-        for x in 0..w {
-            let (nx, ny) = match orientacao {
-                2 => (w - 1 - x, y),
-                3 => (w - 1 - x, h - 1 - y),
-                4 => (x, h - 1 - y),
-                5 => (y, x),
-                6 => (h - 1 - y, x),
-                7 => (h - 1 - y, w - 1 - x),
-                _ => (y, w - 1 - x), // 8
-            };
-            saida[ny * nw + nx] = img.data[y * w + x];
-        }
-    }
-    img.width = nw;
-    img.height = nh;
-    img.data = saida;
-}
-
-/// Botão "Salvar na galeria": enfileira na fila persistente e processa.
-/// Se o processo morrer no meio, retoma na próxima abertura.
-pub fn exportar_ultima_para_galeria() {
-    enfileirar_e_processar(DestinoExportacao::Galeria);
-}
-
-/// Botão "Compartilhar": idem, via fila persistente, sem GPS/série.
-pub fn compartilhar_ultima() {
-    enfileirar_e_processar(DestinoExportacao::Compartilhar);
-}
-
-fn enfileirar_e_processar(destino: DestinoExportacao) {
-    spawn_protegido("exportar/compartilhar foto", move || {
-        let Some(foto) = ultima_foto() else {
-            return mensagem("Importe uma foto primeiro.".into());
+/// Entrega a foto EDITADA que o engine renderizou (v18): os bytes já
+/// vêm com os ajustes aplicados e sem metadado; aqui eles ainda passam
+/// pelo sanitizador estrito + guarda fail-closed
+/// (`verificar_compartilhamento_seguro`: GPS/série = nada sai) antes de
+/// tocar a galeria (MediaStore Pictures/Lightforge) ou a folha de
+/// compartilhar. O caminho antigo — salvar/compartilhar o ORIGINAL da
+/// última foto importada, sem ajuste — foi removido: nenhum botão
+/// exporta mais o original fingindo ser a foto editada.
+pub fn entregar_exportada(resultado: Result<(Vec<u8>, String), String>, compartilhar: bool) {
+    spawn_protegido("exportar foto editada", move || {
+        let texto = match resultado {
+            Ok((bytes, nome)) => match entregar_bytes_editados(&bytes, &nome, compartilhar) {
+                Ok(texto) => texto,
+                Err(e) => e.texto(),
+            },
+            Err(texto) => texto,
         };
-        let dir = match dir_biblioteca() {
-            Ok(dir) => dir,
-            Err(e) => return mensagem(e.texto()),
-        };
-        // Um worker só: carregar+enfileirar+processar sob a mesma trava.
-        com_fila_exclusiva(|| {
-            let resultado = FilaExportacao::carregar(&dir).and_then(|mut fila| {
-                fila.enfileirar(&dir, destino, &foto.caminho, &foto.nome_original)?;
-                fila.processar(&dir, executar_trabalho)
-            });
-            match resultado {
-                Ok(mensagens) => mensagens.into_iter().for_each(mensagem),
-                Err(e) => mensagem(e.texto()),
-            }
-        });
+        mensagem(texto);
     });
 }
 
-/// Processa a fila persistente (toque do usuário / permissão concedida).
-fn processar_fila() {
-    let dir = match dir_biblioteca() {
-        Ok(dir) => dir,
-        Err(e) => return mensagem(e.texto()),
-    };
+fn entregar_bytes_editados(
+    bytes: &[u8],
+    nome: &str,
+    compartilhar: bool,
+) -> Result<String, ErroBiblioteca> {
+    let opcoes = OpcoesCompartilhamento::default();
+    // Sanitiza (tira qualquer APPn/COM que o encode tenha posto, ex.
+    // perfil ICC) e confere na guarda: truncado/renomeado/com GPS ou
+    // série é recusado, nunca entregue "no escuro".
+    let (limpos, ext) = sanitizar_copia_compartilhamento(bytes, "jpg", opcoes)?;
+    verificar_compartilhamento_seguro(&limpos, ext, opcoes)?;
+    if detectar_formato_magic(&limpos) != Some(ext) {
+        return Err(ErroBiblioteca::LocalizacaoNaoVerificavel(ext.into()));
+    }
+    let plano = planejar_exportacao(nome, ext, opcoes)?;
+    let cache = dir_cache_compartilhar().ok_or(ErroBiblioteca::PonteIndisponivel)?;
+    std::fs::create_dir_all(&cache).map_err(|_| ErroBiblioteca::PonteIndisponivel)?;
+    if compartilhar {
+        // Nome único por compartilhamento: o outro app lê este arquivo
+        // depois; um segundo share não pode trocar os bytes embaixo dele.
+        let nome_unico = format!("{}-{}", nome_temporario_unico("foto", ""), plano.nome);
+        let destino = cache.join(&nome_unico);
+        std::fs::write(&destino, &limpos).map_err(|_| ErroBiblioteca::PonteIndisponivel)?;
+        let resposta = chamar_strings(
+            "compartilhar",
+            "",
+            &[&nome_unico, plano.mime, "Compartilhar foto do Lightforge"],
+        )?;
+        match resposta.first().map(String::as_str) {
+            Some("ok") => Ok(
+                "Escolha o app para compartilhar (foto editada, sem localização nem número de série)."
+                    .into(),
+            ),
+            Some(codigo) => {
+                let _ = std::fs::remove_file(&destino);
+                Err(ErroBiblioteca::de_codigo_java(
+                    codigo,
+                    resposta.get(1).map(String::as_str).unwrap_or(&plano.nome),
+                ))
+            }
+            None => Err(ErroBiblioteca::PonteIndisponivel),
+        }
+    } else {
+        // Temporário único: duas exportações não se sobrescrevem e o
+        // Java copia a foto editada sanitizada, nunca o original.
+        let tmp = cache.join(nome_temporario_unico("exportar", ext));
+        let resultado = (|| -> Result<String, ErroBiblioteca> {
+            std::fs::write(&tmp, &limpos).map_err(|_| ErroBiblioteca::PonteIndisponivel)?;
+            let resposta = chamar_strings(
+                "exportarParaGaleria",
+                "",
+                &[&tmp.to_string_lossy(), &plano.nome, plano.mime],
+            )?;
+            match resposta.first().map(String::as_str) {
+                Some("ok") => Ok(format!(
+                    "Foto editada salva na galeria em {}/{} (sem localização nem número de série).",
+                    plano.pasta_relativa, plano.nome
+                )),
+                Some(codigo) => Err(ErroBiblioteca::de_codigo_java(
+                    codigo,
+                    resposta.get(1).map(String::as_str).unwrap_or(&plano.nome),
+                )),
+                None => Err(ErroBiblioteca::PonteIndisponivel),
+            }
+        })();
+        let _ = std::fs::remove_file(&tmp);
+        resultado
+    }
+}
+
+/// Fila antiga (até a v17): trabalhos pendentes guardavam só o caminho
+/// do ORIGINAL e retomariam exportando sem ajuste. Na v18 eles são
+/// cancelados com aviso — exportar de novo passa pelo formulário novo,
+/// com os ajustes. Nunca retomar o original calado.
+fn cancelar_fila_antiga() {
+    let Ok(dir) = dir_biblioteca() else { return };
     com_fila_exclusiva(|| {
-        let resultado = FilaExportacao::carregar(&dir)
-            .and_then(|mut fila| fila.processar(&dir, executar_trabalho));
-        match resultado {
-            Ok(mensagens) => mensagens.into_iter().for_each(mensagem),
+        match FilaExportacao::carregar(&dir).and_then(|mut fila| fila.cancelar_todos_pendentes(&dir)) {
+            Ok(n) if n > 0 => mensagem(format!(
+                "{n} exportação(ões) antiga(s) não foram retomadas: elas sairiam sem seus ajustes.                  Abra a foto, toque em Exportar e escolha Salvar na galeria ou Compartilhar."
+            )),
+            Ok(_) => {}
             Err(e) => mensagem(e.texto()),
         }
     });
-}
-
-fn foto_do_trabalho(trabalho: &TrabalhoExportacao) -> FotoImportada {
-    FotoImportada {
-        caminho: PathBuf::from(&trabalho.caminho),
-        hash: String::new(),
-        bytes: 0,
-        duplicada: false,
-        nome_original: trabalho.nome_original.clone(),
-    }
-}
-
-fn executar_trabalho(trabalho: &TrabalhoExportacao) -> Result<String, ErroBiblioteca> {
-    let foto = foto_do_trabalho(trabalho);
-    // Cópia re-encodada/sanitizada; o original nunca sai do sandbox.
-    let (bytes, ext) = preparar_copia_segura(&foto)?;
-    let plano = planejar_exportacao(&foto.nome_original, ext, OpcoesCompartilhamento::default())?;
-    let cache = dir_cache_compartilhar().ok_or(ErroBiblioteca::PonteIndisponivel)?;
-    std::fs::create_dir_all(&cache).map_err(|_| ErroBiblioteca::PonteIndisponivel)?;
-    match trabalho.destino {
-        DestinoExportacao::Galeria => {
-            // Temporário único: duas exportações não se sobrescrevem e o
-            // Java copia da cópia segura, não do original.
-            let tmp = cache.join(nome_temporario_unico("exportar", ext));
-            let resultado = (|| -> Result<String, ErroBiblioteca> {
-                std::fs::write(&tmp, &bytes).map_err(|_| ErroBiblioteca::PonteIndisponivel)?;
-                let resposta = chamar_strings(
-                    "exportarParaGaleria",
-                    "",
-                    &[&tmp.to_string_lossy(), &plano.nome, plano.mime],
-                )?;
-                match resposta.first().map(String::as_str) {
-                    Some("ok") => Ok(format!(
-                        "Salva na galeria em {}/{} (sem localização nem número de série).",
-                        plano.pasta_relativa, plano.nome
-                    )),
-                    Some(codigo) => Err(ErroBiblioteca::de_codigo_java(
-                        codigo,
-                        resposta.get(1).map(String::as_str).unwrap_or(&plano.nome),
-                    )),
-                    None => Err(ErroBiblioteca::PonteIndisponivel),
-                }
-            })();
-            // Aguardando permissão mantém o temporário para a retomada
-            // reler? Não: a retomada re-prepara a cópia do original.
-            let _ = std::fs::remove_file(&tmp);
-            resultado
-        }
-        DestinoExportacao::Compartilhar => {
-            // Nome único por compartilhamento: o outro app lê este arquivo
-            // depois; um segundo share não pode trocar os bytes embaixo dele.
-            let nome = format!(
-                "{}-{}",
-                nome_temporario_unico("foto", ""),
-                plano.nome
-            );
-            let destino = cache.join(&nome);
-            std::fs::write(&destino, &bytes).map_err(|_| ErroBiblioteca::PonteIndisponivel)?;
-            let resposta = chamar_strings(
-                "compartilhar",
-                "",
-                &[&nome, plano.mime, "Compartilhar foto do Lightforge"],
-            )?;
-            match resposta.first().map(String::as_str) {
-                Some("ok") => Ok(
-                    "Escolha o app para compartilhar (cópia sem localização nem número de série)."
-                        .into(),
-                ),
-                Some(codigo) => {
-                    let _ = std::fs::remove_file(&destino);
-                    Err(ErroBiblioteca::de_codigo_java(
-                        codigo,
-                        resposta.get(1).map(String::as_str).unwrap_or(&plano.nome),
-                    ))
-                }
-                None => Err(ErroBiblioteca::PonteIndisponivel),
-            }
-        }
-    }
 }
 
 /// Botão "Exportar backup": biblioteca inteira num arquivo único .lfbak,
@@ -1172,9 +1005,16 @@ pub extern "system" fn Java_br_ferreira_lightforge_LightforgeActivity_nativeMens
         if codigo == "abrir-seletor" {
             abrir_seletor();
         } else if codigo == "permissao-concedida" {
-            // Retoma pela fila (cópia segura re-preparada), nunca pelo
-            // atalho antigo do Java com o arquivo original.
-            spawn_protegido("retomar exportações", processar_fila);
+            // v18: nada retoma sozinho exportando o original. Com a
+            // permissão concedida, exportar de novo pelo formulário
+            // salva a foto editada na galeria.
+            spawn_protegido("limpar exportações antigas", || {
+                cancelar_fila_antiga();
+                mensagem(
+                    "Permissão concedida. Toque em Exportar e em Salvar na galeria pra guardar a foto editada."
+                        .into(),
+                );
+            });
         } else if codigo == "permissao-negada" {
             spawn_protegido("registrar permissão negada", || {
                 if let Ok(dir) = dir_biblioteca() {

@@ -186,6 +186,11 @@ pub(super) fn body(app: &mut LightcraftApp, ui: &mut egui::Ui, t: &Tokens, dlg: 
     if craft::ui::runtime::measure::active(ui.ctx()) {
         ui.disable();
     }
+    // Lightforge: no celular o formulário é o mobile simples (preset +
+    // galeria/compartilhar); pasta/caminho do desktop não aparece.
+    if app.export_mobile {
+        return super::mobile::body(app, ui, dlg);
+    }
     let Dialog::Export { opts, full_size, resize, preset_name, limit_kb, dir, photos } = dlg else { return };
     let n = photos.as_ref().map_or_else(|| app.session.selection.ids.len().max(1), |(_, ids)| ids.len());
     ui.label(egui::RichText::new(crate::i18n::tr_format!("{n} photo{}", if n == 1 { "" } else { "s" }, n = n)).color(t.text_dim));

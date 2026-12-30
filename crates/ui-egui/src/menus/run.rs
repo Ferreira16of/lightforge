@@ -2316,6 +2316,15 @@ fn open_export_dialog(app: &mut LightcraftApp, prev: &Value, dir: String, photos
     let resize = opts.resize.unwrap_or_default();
     let limit_kb = prev.get("limitKb").and_then(Value::as_u64).unwrap_or(0) as u32;
     app.ui.dialog = Some(Dialog::Export { opts, full_size, resize, preset_name: String::new(), limit_kb, dir, photos });
+    if app.export_mobile {
+        // Lightforge: abre já no preset mobile lembrado, limpo de
+        // qualquer ajuste do formulário desktop (pasta, metadado, marca).
+        let preset = app.export_mobile_preset.clone();
+        if let Some(mut dlg) = app.ui.dialog.take() {
+            crate::dialogs::export::mobile::aplicar_preset(app, &mut dlg, &preset);
+            app.ui.dialog = Some(dlg);
+        }
+    }
 }
 
 /// Part 10 of 12 of the UI commands; `None` means the id is not one of this part's.
@@ -2619,6 +2628,26 @@ fn ui_commands_11(app: &mut LightcraftApp, ctx: &egui::Context, id: &str, p: &Va
 fn ui_commands_12(app: &mut LightcraftApp, ctx: &egui::Context, id: &str, p: &Value) -> Option<Result<Value, String>> {
     let r: Result<Value, String> = match id {
         "file.exportCurvePresets" => file_export_curve_presets_command(app, ctx, id, p),
+        "app.export" if app.export_mobile => {
+            // Lightforge: "exportar com preset/anterior" do menu desktop
+            // não escreve em pasta nenhuma no celular — abre o formulário
+            // mobile (preset parecido já escolhido, quando dá pra saber).
+            if let Some(nome) = p.get("preset").and_then(Value::as_str) {
+                let minusculo = nome.to_ascii_lowercase();
+                app.export_mobile_preset = if minusculo.contains("story") || minusculo.contains("reel") {
+                    "stories".into()
+                } else if minusculo.contains("instagram") {
+                    "instagram".into()
+                } else if minusculo.contains("whatsapp") {
+                    "whatsapp".into()
+                } else {
+                    "original".into()
+                };
+            }
+            let prev = app.session.last_export.clone().unwrap_or_default();
+            open_export_dialog(app, &prev, String::new(), None);
+            Ok(json!({"mobile": true}))
+        }
         "app.export" => export_and_warn(app, ctx, p),
         "app.copyPhoto" => crate::export_task::copy_photo(app, p),
         "app.showInFinder" => show_in_finder(app, p),
@@ -2631,6 +2660,11 @@ fn ui_commands_12(app: &mut LightcraftApp, ctx: &egui::Context, id: &str, p: &Va
                 Some(url) => crate::links::open(app, url),
                 None => Err(crate::i18n::tr("This link is not part of Lightforge.").into()),
             }
+        }
+        "app.exportPrevious" if app.export_mobile => {
+            let prev = app.session.last_export.clone().unwrap_or_default();
+            open_export_dialog(app, &prev, String::new(), None);
+            Ok(json!({"mobile": true}))
         }
         "app.exportPrevious" => match app.session.last_export.clone() {
             Some(prev) => export_previous(app, ctx, prev),

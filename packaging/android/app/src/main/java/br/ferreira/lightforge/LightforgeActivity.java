@@ -1092,8 +1092,10 @@ public class LightforgeActivity extends NativeActivity {
         boolean concedida = resultados != null && resultados.length > 0
                 && resultados[0] == PackageManager.PERMISSION_GRANTED;
         exportacaoPendente = null;
-        // Quem retoma é a fila no Rust (cópia segura re-preparada); o Java
-        // não exporta direto por fora da fila nem com o arquivo original.
+        // v18: ninguém retoma exportando sozinho (a fila antiga guardava
+        // o original sem ajustes). O Rust avisa pra exportar de novo pelo
+        // formulário, que renderiza a foto editada; o Java nunca exporta
+        // direto nem com o arquivo original.
         avisarNativoSeguro(concedida ? "permissao-concedida" : "permissao-negada", pendente[1]);
     }
 

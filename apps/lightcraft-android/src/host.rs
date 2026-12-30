@@ -203,6 +203,11 @@ pub extern "C" fn android_main(app: AndroidApp) {
     // O botão Câmera manual do dock de ações abre a CameraManualActivity
     // (Camera2/DNG, fallback JPEG honesto) pela ponte.
     lightcraft_ui_egui::mobile_shell::set_camera_hook(crate::ponte_android::abrir_camera);
+    // Exportar (v18): o engine renderiza a foto EDITADA e os bytes
+    // prontos atravessam pra ponte salvar na galeria/compartilhar.
+    lightcraft_ui_egui::mobile_shell::set_export_hook(
+        crate::ponte_android::entregar_exportada,
+    );
     // Renderizador: sonda ANTES da janela, Vulkan primeiro e GLES de
     // reserva de verdade (renderizador.rs). Antes o host só declarava
     // `VULKAN | GL` e o egui-wgpu escolhia um adaptador só — no Galaxy
@@ -370,6 +375,9 @@ impl LightforgeApp {
             lightcraft_ui_egui::Services::default(),
         );
         app.ui.language = lightcraft_ui_egui::i18n::Locale::PtBr;
+        // Exportar no celular é o formulário mobile simples (preset +
+        // galeria/compartilhar), nunca pasta/caminho do desktop.
+        app.export_mobile = true;
         // Biblioteca vazia abre na GRADE (estado vazio original único, com
         // Importar fotos), igual ao desktop/snapshot. Sem isto o host abria
         // no Detail: estado vazio no topo + filmstrip "No photos" + folha
@@ -566,7 +574,9 @@ impl eframe::App for LightforgeApp {
                     }
                 }
                 crate::ponte_android::EventoPonte::Mensagem(texto) => {
-                    self.mensagens.push(texto);
+                    // Toast: aparece também no editor (ex.: "foto editada
+                    // salva na galeria"), não só no cartão da grade.
+                    self.app.toast_for(ui.ctx(), texto, 6.0);
                 }
             }
         }
@@ -818,14 +828,43 @@ impl eframe::App for LightforgeApp {
                                         dispensar = true;
                                     }
                                 });
-                                ui.horizontal(|ui| {
-                                    if ui.add_sized([150.0, 48.0], egui::Button::new("Salvar na galeria")).clicked() {
-                                        crate::ponte_android::exportar_ultima_para_galeria();
+                                // v18: um caminho só, o formulário novo —
+                                // seleciona esta foto no catálogo e abre
+                                // Exportar (galeria/compartilhar lá dentro,
+                                // com os ajustes). Salvar o original sem
+                                // ajuste, como antes, não existe mais.
+                                if ui
+                                    .add_sized([280.0, 52.0], egui::Button::new("Exportar foto editada"))
+                                    .clicked()
+                                {
+                                    let caminho = foto.caminho.to_string_lossy().into_owned();
+                                    let id = self.app.session.catalog.photos().find_map(|p| {
+                                        match &p.source {
+                                            lightcraft_catalog::Source::File { path }
+                                                if *path == caminho =>
+                                            {
+                                                Some(p.id)
+                                            }
+                                            _ => None,
+                                        }
+                                    });
+                                    match id {
+                                        Some(id) => {
+                                            self.app.session.selection =
+                                                lightcraft_engine::Selection::single(id);
+                                            if let Err(e) = self.app.run(
+                                                "dialog.export",
+                                                serde_json::json!({}),
+                                            ) {
+                                                self.mensagens.push(e);
+                                            }
+                                        }
+                                        None => self.mensagens.push(
+                                            "Essa foto ainda está entrando na biblioteca.                                              Espera ela aparecer na grade e toca em Exportar."
+                                                .to_string(),
+                                        ),
                                     }
-                                    if ui.add_sized([130.0, 48.0], egui::Button::new("Compartilhar")).clicked() {
-                                        crate::ponte_android::compartilhar_ultima();
-                                    }
-                                });
+                                }
                             }
                             for mensagem in self.mensagens.iter().rev().take(10) {
                                 ui.label(mensagem);

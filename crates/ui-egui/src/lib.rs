@@ -367,6 +367,18 @@ pub struct LightcraftApp {
     pub copied: Option<String>,
     /// Status of the last image sent to the host clipboard, without holding the pixels.
     pub(crate) clipboard_photo: Option<Value>,
+    /// Lightforge (host Android): exportar é o formulário mobile simples
+    /// (preset + galeria/compartilhar, foto editada pelo engine), nunca
+    /// o formulário desktop de pasta/caminho. O host liga na abertura;
+    /// desktop/headless ficam `false` e o Export original não muda.
+    pub export_mobile: bool,
+    /// Destino escolhido no formulário mobile: `false` = salvar na
+    /// galeria, `true` = compartilhar. Vale para o próximo exportar e
+    /// o rodapé do diálogo mostra exatamente esse destino.
+    pub(crate) export_mobile_compartilhar: bool,
+    /// Preset mobile escolhido por último (`original`, `instagram`,
+    /// `stories`, `whatsapp`); o diálogo reabre nele.
+    pub(crate) export_mobile_preset: String,
     /// Native file dialogs up for commands (`pick`): each command runs again when its closes.
     pub(crate) pending_picks: Vec<pick::Pending>,
     /// A library opened from a menu or the Open Library dialog, waiting for its message to show (#2718).

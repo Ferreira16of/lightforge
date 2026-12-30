@@ -651,6 +651,7 @@ impl Footer {
         let primary = !informational && confirm_style(dlg) == ConfirmStyle::Primary;
         let mut footer = Footer { buttons: Vec::new(), copy: None, trash: None, ok: None, informational, primary };
         if !cfg!(target_arch = "wasm32")
+            && !app.export_mobile
             && let Dialog::Export { opts, photos: None, .. } = dlg
             && opts.format.is_rendered()
         {
@@ -914,7 +915,10 @@ fn shell(app: &mut LightcraftApp, host: &mut egui::Ui, blocked: bool) {
         // Celular: largura explícita com margem de 16dp por lado; o
         // teto por share deixava o diálogo encostado na direita.
         let w = (screen.width() - 32.0).max(280.0);
-        dialog = dialog.overlay(|overlay| overlay.size(egui::vec2(w, (screen.height() * 0.72).max(320.0))));
+        // Paisagem de celular: altura é o recurso escasso; 72% cortava
+        // o fim do formulário (exportar v18 sem os botões de destino).
+        let fracao = if screen.height() < 500.0 { 0.94 } else { 0.72 };
+        dialog = dialog.overlay(|overlay| overlay.size(egui::vec2(w, (screen.height() * fracao).max(320.0))));
     }
     if settings {
         dialog = dialog.first_place(egui::pos2(screen.center().x, screen.top() + top), egui::Align2::CENTER_TOP);
@@ -1142,6 +1146,11 @@ fn settle_dialog(app: &mut LightcraftApp, ctx: &egui::Context, mut dlg: Dialog, 
             None => {}
         }
     }
+    if ctx.data_mut(|d| d.remove_temp::<bool>(egui::Id::unique("lightforge-export-fechar"))).unwrap_or(false) {
+        // Exportar mobile já entregou a foto editada ao host.
+        confirm = false;
+        close = true;
+    }
     if confirm {
         close |= confirmed(app, ctx, &mut dlg);
     }
@@ -1333,6 +1342,11 @@ fn cancel_label(app: &LightcraftApp, dlg: &Dialog, sam: &SamState) -> &'static s
 fn ok_label(app: &LightcraftApp, dlg: &Dialog, informational: bool, sam: &SamState) -> String {
     match dlg {
         Dialog::Import { opts } => import_ok_label(opts),
+        Dialog::Export { .. } if app.export_mobile => {
+            // Sem botão de confirmar no rodapé: Salvar na galeria /
+            // Compartilhar são os botões grandes do próprio formulário.
+            String::new()
+        }
         Dialog::Export { photos, .. } => {
             photos_ok_label("Export", photos.as_ref().map_or_else(|| app.session.selection.ids.len().max(1), |(_, ids)| ids.len()))
         }

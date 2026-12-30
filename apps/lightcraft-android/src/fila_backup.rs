@@ -332,6 +332,37 @@ impl FilaExportacao {
         Ok(n)
     }
 
+    /// v18: todo trabalho pendente da fila antiga é cancelado. A fila
+    /// guardava só o caminho do ORIGINAL; retomar exportaria a foto sem
+    /// os ajustes, fingindo ser a editada. Exportar de novo passa pelo
+    /// formulário novo (engine renderiza com ajustes). Falha visível,
+    /// nunca some em silêncio.
+    pub fn cancelar_todos_pendentes(
+        &mut self,
+        dir_biblioteca: &Path,
+    ) -> Result<usize, ErroBiblioteca> {
+        let mut n = 0;
+        for t in &mut self.trabalhos {
+            if matches!(
+                t.estado,
+                EstadoTrabalho::Pendente
+                    | EstadoTrabalho::EmAndamento
+                    | EstadoTrabalho::AguardandoPermissao
+            ) {
+                t.estado = EstadoTrabalho::Falhou;
+                t.ultimo_erro = Some(
+                    "Exportação antiga cancelada: ela sairia sem seus ajustes. Exporte de novo pelo botão Exportar."
+                        .into(),
+                );
+                n += 1;
+            }
+        }
+        if n > 0 {
+            self.salvar(dir_biblioteca)?;
+        }
+        Ok(n)
+    }
+
     /// Permissão negada: quem aguardava vira falha visível (não some).
     pub fn falhar_aguardando_permissao(
         &mut self,
@@ -918,6 +949,30 @@ mod tests {
         assert_eq!(recarregada.trabalhos.len(), 1, "falho fica, feito sai");
         assert_eq!(recarregada.trabalhos[0].estado, EstadoTrabalho::Falhou);
         assert!(recarregada.trabalhos[0].ultimo_erro.is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fila_antiga_pendente_e_cancelada_nunca_retoma_original() {
+        // v18: pendente antigo guardava o caminho do original; retomar
+        // exportaria sem ajustes. Cancela tudo, com motivo visível.
+        let dir = dir_teste("cancela-antiga");
+        let mut fila = FilaExportacao::default();
+        fila.enfileirar(&dir, DestinoExportacao::Galeria, Path::new("/x/a.jpg"), "a.jpg")
+            .unwrap();
+        fila.enfileirar(&dir, DestinoExportacao::Compartilhar, Path::new("/x/b.jpg"), "b.jpg")
+            .unwrap();
+        assert_eq!(fila.cancelar_todos_pendentes(&dir).unwrap(), 2);
+        assert_eq!(fila.pendentes(), 0);
+        let recarregada = FilaExportacao::carregar(&dir).unwrap();
+        assert_eq!(recarregada.trabalhos.len(), 2);
+        assert!(recarregada.trabalhos.iter().all(|t| {
+            t.estado == EstadoTrabalho::Falhou
+                && t.ultimo_erro.as_deref().is_some_and(|e| e.contains("sem seus ajustes"))
+        }));
+        // Segunda vez: nada pendente, nada muda.
+        let mut fila = recarregada;
+        assert_eq!(fila.cancelar_todos_pendentes(&dir).unwrap(), 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

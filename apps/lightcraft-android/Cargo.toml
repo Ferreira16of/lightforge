@@ -37,6 +37,8 @@ lightcraft-raster = { workspace = true }
 eframe = { workspace = true, features = ["wgpu", "android-native-activity"] }
 egui = { workspace = true }
 lightcraft-ui-egui = { workspace = true }
+# Cartão "Última foto" acha a foto no catálogo pelo caminho (v18).
+lightcraft-catalog = { workspace = true }
 android-activity = { version = "0.6", features = ["native-activity"] }
 # Mesma versao que o android-activity ja traz no Cargo.lock.
 jni = "0.22"

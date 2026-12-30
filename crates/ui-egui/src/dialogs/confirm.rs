@@ -352,6 +352,11 @@ fn confirm_here(app: &mut LightcraftApp, dlg: &Dialog) -> Result<serde_json::Val
         Dialog::CopySettings { groups } => app.run("develop.copy", json!({"groups": groups})),
         Dialog::PasteSettings { groups } => app.run("develop.paste", json!({"groups": groups})),
         Dialog::Export { opts, full_size, resize, limit_kb, dir, photos, .. } => {
+            // Lightforge: a foto editada vai pra galeria/compartilhar pelo
+            // host, nunca pra pasta/caminho do formulário desktop.
+            if app.export_mobile {
+                return super::export::mobile::confirm(app, opts, *full_size, resize, photos.as_ref());
+            }
             let mut p = export_dialog_params(opts, *full_size, resize, *limit_kb);
             if let Some((library, photos)) = photos {
                 if *library != app.session.library_generation() {

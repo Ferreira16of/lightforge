@@ -438,3 +438,33 @@ Código: `lightcraft/` (clone raso, commit `d7516bd`).
   exportar renderizado p/ galeria/compartilhar (hoje cartão usa
   original da última importada), menu de contexto só por toque
   longo ausente em presets/versões.
+- v18 GERADA 2026-12-30: EXPORTAR DE VERDADE. Causa (auditoria v17):
+  formulário de exportar era o do desktop (pasta/caminho) e o cartão
+  "Última foto" salvava/compartilhava o ORIGINAL da última importada
+  sem ajustes (ponte exportar_ultima/compartilhar_ultima). Correção:
+  formulário mobile simples (Original tamanho total q95 /
+  Instagram cabe 1080x1350 / Stories cabe 1080x1920 / WhatsApp
+  1600px, presets sociais da fonte única do engine, sem cortar),
+  foto selecionada/aberta renderizada com ajustes via
+  lightcraft_engine::export (prepare_batch+run, thread separada),
+  JPEG sem metadado/GPS/série, sanitizador+guarda fail-closed na
+  ponte antes de MediaStore Pictures/Lightforge ou share sheet;
+  botões grandes Salvar na galeria/Compartilhar exportam num toque;
+  cartão vira "Exportar foto editada" (seleciona no catálogo e abre
+  o formulário); app.export/exportPrevious no celular abrem o
+  formulário (nunca pasta); fila antiga pendente é CANCELADA com
+  aviso (retomaria o original sem ajuste), permissão concedida pede
+  exportar de novo; sucesso/erro vira toast também no editor.
+  Paisagem: presets 2 colunas + diálogo 94% da altura (destino não
+  nasce cortado em 914x411). Testes: ui-egui v18 2/2 (formulário 4
+  tamanhos sem desktop; pixel: exposição +1,5 brilho médio
+  152,4 -> 205,2 no JPEG exportado, galeria+compartilhar, sem
+  Exif/GPS/série, nome -editada.jpg) + preset 1/1 + android 50/50
+  (inclui fila antiga cancelada). Prints prints-v18/ 4 (411x914,
+  914x411, tablet retrato/paisagem) conferidos visualmente.
+  APK lightforge-v18.apk 25.357.067 bytes code18
+  0.24.0-lightforge.18, br.ferreira.lightforge, mesma chave cert
+  7381a2dc...c195 vs v17, v2/v3, zipalign -P16 OK, ponte JNI OK,
+  SHA256 d8a797914c5c23fee5b9d24e00438c0ec4d96a3dd4dc270737847b4bf37b3531.
+  Release GitHub com asset + link direto. NÃO provado no A32/lab —
+  segue 8/10.

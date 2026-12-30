@@ -209,6 +209,44 @@ pub fn open_camera() -> bool {
     }
 }
 
+/// Gancho do host Android para entregar a foto EXPORTADA (v18): quem
+/// renderiza com os ajustes é o engine (`lightcraft_engine::export`,
+/// na UI), e os bytes prontos — JPEG sem GPS/série — atravessam aqui
+/// para a ponte salvar na galeria (MediaStore Pictures/Lightforge) ou
+/// compartilhar. Antes disto o cartão "Última foto" salvava o
+/// ORIGINAL da última importada, sem ajuste nenhum, e o formulário de
+/// exportar era o do desktop (pasta/caminho): os dois caminhos
+/// fingiam exportar a foto editada. Erro de render também atravessa
+/// (`Err` pt-BR), pra falha nunca sumir em silêncio.
+/// `compartilhar`: `false` = galeria, `true` = folha de compartilhar.
+static EXPORT_HOOK: std::sync::Mutex<Option<fn(Result<(Vec<u8>, String), String>, bool)>> =
+    std::sync::Mutex::new(None);
+
+pub fn set_export_hook(hook: fn(Result<(Vec<u8>, String), String>, bool)) {
+    if let Ok(mut slot) = EXPORT_HOOK.lock() {
+        *slot = Some(hook);
+    }
+}
+
+/// Há host de exportação mobile registrado? Sem ele o exportar mobile
+/// recusa (fail-closed) em vez de cair na pasta do desktop.
+pub fn export_hook_registered() -> bool {
+    EXPORT_HOOK.lock().map(|slot| slot.is_some()).unwrap_or(false)
+}
+
+/// Entrega o resultado do export mobile ao host. `false` = nenhum
+/// host registrado (quem chamou mostra o erro; nada foi entregue).
+pub fn deliver_exported(result: Result<(Vec<u8>, String), String>, compartilhar: bool) -> bool {
+    let hook = EXPORT_HOOK.lock().ok().and_then(|slot| *slot);
+    match hook {
+        Some(hook) => {
+            hook(result, compartilhar);
+            true
+        }
+        None => false,
+    }
+}
+
 /// Grupo de ajustes aberto no editor do celular (v14): UMA ferramenta por
 /// vez, escolhida nos chips inferiores do painel (Luz, Cor, Efeitos…).
 /// Antes todas as seções moravam numa lista rolável gigante com
