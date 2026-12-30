@@ -85,13 +85,16 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
             return;
         };
         // the Edit panel's histogram stays above its sliders as they scroll (#2679).
-        // Na folha do celular ele NÃO fica fixo: o painel tem ~266dp e o
-        // histograma + valores do pixel comiam ~148dp, sobrando uma janela
-        // de rolagem de ~118dp — slider meio visível embaixo do histograma
-        // não respondia ao dedo (o alvo do histograma roubava o press).
-        // Lá dentro ele rola junto, no topo do conteúdo, e a janela inteira
-        // fica pros sliders.
+        // Na folha do celular (v14) ele nem aparece por padrão: mora no
+        // grupo Ajustes, atrás dos chips. Antes ele rolava no topo do
+        // conteúdo e empurrava o primeiro slider pra baixo da dobra —
+        // "muita coisa numa tela só, foto pequena" (A32, v13). No lugar
+        // dele, fixos fora da rolagem, os chips de grupo: UMA ferramenta
+        // por vez, poucos sliders visíveis, foto grande.
         let folha = crate::mobile_shell::single_panel(ui.ctx());
+        if folha && app.ui.right == RightPanel::Edit {
+            super::edit::chips_movel(ui);
+        }
         let top = ui.cursor().top();
         if app.ui.right == RightPanel::Edit && app.ui.histogram && !folha {
             ui.spacing_mut().item_spacing.y = 0.0;
@@ -129,19 +132,20 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
                 None => d.remove::<f32>(egui::Id::unique(OFFSET)),
             });
         }
+        // v14: troca de grupo volta ao topo; arrasto vertical sobre um
+        // slider (trava de direção) rola esta lista pelo dy pedido.
+        if folha {
+            if crate::mobile_shell::take_painel_topo(ui.ctx()) {
+                area = area.vertical_scroll_offset(0.0);
+            } else {
+                let dy = crate::mobile_shell::take_rolagem_painel(ui.ctx());
+                if dy != 0.0 {
+                    area = area.vertical_scroll_offset((start.unwrap_or(0.0) - dy).max(0.0));
+                }
+            }
+        }
         let scrolled = area.show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
-            if folha && app.ui.right == RightPanel::Edit {
-                if app.ui.histogram {
-                    super::edit::histogram(app, ui, id);
-                }
-                super::scopes::request_frame(app, ui, id);
-                if app.ui.pixel_values {
-                    super::pixel_values::show(app, ui, id);
-                }
-                super::scopes::show(app, ui, id);
-                super::scopes::take_panels(app, ui, Rect::from_x_y_ranges(panel_rect.x_range(), panel_rect.top()..=ui.cursor().top()));
-            }
             match app.ui.right {
                 RightPanel::Edit => super::edit::show(app, ui, id),
                 RightPanel::Profiles => super::profiles::show(app, ui, id),

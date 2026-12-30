@@ -7,7 +7,7 @@
 //! ([`super::typed_value`]), the Kelvin temperature track, the coloured tracks and the automation names
 //! (`slider:`, `sliderValue:`, `sliderField:`, `sliderLabel:`, `sliderThumb:`).
 
-use craft::behavior::{EditEvent, EditEvents, Mixed, NumberCodec, Proposal, Reader};
+use craft::behavior::{CancelReason, EditEvent, EditEvents, GestureId, Mixed, NumberCodec, Proposal, Reader};
 use craft::ui::contract::{Bind, MemoProps, MemoView, Outbox, Props as _, Show as _, Sizing};
 use craft::ui::form::{FieldDecimals, SliderField};
 use craft::ui::runtime::env::{WheelScope, with_env};
@@ -281,6 +281,140 @@ pub(crate) fn field_on(ui: &mut Ui, row: &Row<'_>, spoken: Option<&str>, kelvin:
     shown
 }
 
+/// Estado do arrasto de dedo sobre a linha inteira de um slider (v14).
+#[derive(Clone, Copy)]
+struct ToqueLinha {
+    inicio: egui::Pos2,
+    valor_inicio: f64,
+    /// 0 = ainda sem direção, 1 = ajustando o slider, 2 = rolando o painel.
+    modo: u8,
+    ultimo_y: f32,
+    /// Quanto já rolamos o painel neste gesto (pra desfazer se o dedo
+    /// virar horizontal depois de começar vertical).
+    rolagem_aplicada: f32,
+    offset_inicio: f32,
+    gesto: u64,
+}
+
+/// Arrasto de dedo na linha inteira do slider, com trava de direção.
+///
+/// O egui decide o dono do arrasto no press, antes de saber a direção — e
+/// o dono era o arrasto de fundo da rolagem do painel sempre que o press
+/// caía fora do track (rótulo, valor, respiro) ou o movimento era
+/// diagonal. Aqui a linha inteira registra um arrasto por cima de tudo
+/// (menos o botão `?`, que fica fora da linha) e decide pela direção:
+/// horizontal dominante ajusta o valor ao vivo, relativo ao deslocamento
+/// (press longe do thumb não faz o valor saltar); vertical dominante
+/// rola o painel pelo canal do `mobile_shell`. Se o dedo muda de ideia
+/// no meio, troca de modo desfazendo o anterior (rolagem volta, valor
+/// cancela). Toque parado continua sendo do framework (tap no track
+/// define o valor, tap no número digita, duplo toque no rótulo reseta):
+/// isto aqui só fala quando há arrasto de verdade, e cala se o framework
+/// já emitiu começo/atualização neste passe.
+fn toque_linha_inteira(ui: &mut Ui, row: &Row<'_>, id: egui::Id, kelvin: KelvinScale, span: f32, linha: Rect, events: &mut EditEvents<f64>) {
+    let spec = row.spec;
+    let resposta = ui.interact(linha, id.with("toque-linha"), egui::Sense::drag());
+    let chave = id.with("toque-linha-estado");
+    let Some(pos) = resposta.interact_pointer_pos().or_else(|| ui.input(|i| i.pointer.latest_pos())) else {
+        return;
+    };
+    if resposta.drag_started() {
+        let inicio = ui.input(|i| i.pointer.press_origin()).unwrap_or(pos);
+        let gesto = ui.ctx().cumulative_frame_nr() as u64 * 4096 + (id.value() & 0xfff);
+        let offset_inicio = crate::mobile_shell::offset_painel(ui.ctx());
+        ui.data_mut(|d| {
+            d.insert_temp(
+                chave,
+                ToqueLinha { inicio, valor_inicio: row.value, modo: 0, ultimo_y: pos.y, rolagem_aplicada: 0.0, offset_inicio, gesto },
+            );
+        });
+    }
+    // Lote único (frame lento no aparelho fraco): press, moves e release
+    // chegam no mesmo passe e o egui pode nem marcar drag_started. Se o
+    // dedo soltou tendo descido nesta linha, o gesto existe mesmo assim.
+    let soltou_na_linha = ui.input(|i| i.pointer.primary_released())
+        && ui.input(|i| i.pointer.press_origin()).is_some_and(|origem| linha.contains(origem));
+    let estado_guardado = ui.data(|d| d.get_temp::<ToqueLinha>(chave));
+    let Some(mut estado) = estado_guardado.or_else(|| {
+        soltou_na_linha.then(|| ToqueLinha {
+            inicio: ui.input(|i| i.pointer.press_origin()).unwrap_or(pos),
+            valor_inicio: row.value,
+            modo: 0,
+            ultimo_y: pos.y,
+            rolagem_aplicada: 0.0,
+            offset_inicio: crate::mobile_shell::offset_painel(ui.ctx()),
+            gesto: ui.ctx().cumulative_frame_nr() as u64 * 4096 + (id.value() & 0xfff),
+        })
+    }) else {
+        return;
+    };
+    let framework_ja_falou = events.iter().any(|e| matches!(e, EditEvent::Begin { .. } | EditEvent::Update { .. } | EditEvent::Set { .. }));
+    if resposta.dragged() {
+        let delta = pos - estado.inicio;
+        let desejado = if delta.x.abs() >= delta.y.abs() && delta.x.abs() > 10.0 {
+            1
+        } else if delta.y.abs() > delta.x.abs() && delta.y.abs() > 10.0 {
+            2
+        } else {
+            estado.modo
+        };
+        if desejado != estado.modo {
+            if estado.modo == 2 && desejado == 1 {
+                // Volta o painel exatamente pra onde estava no press
+                // (a rolagem pode ter batido no topo e clampado).
+                let atual = crate::mobile_shell::offset_painel(ui.ctx());
+                crate::mobile_shell::pedir_rolagem_painel(ui.ctx(), atual - estado.offset_inicio);
+                estado.rolagem_aplicada = 0.0;
+            }
+            if estado.modo == 1 && desejado == 2 && !framework_ja_falou {
+                events.push(EditEvent::cancel(GestureId::new(estado.gesto), CancelReason::Dismissed, Some(Mixed::Same(estado.valor_inicio))));
+            }
+            estado.modo = desejado;
+            if estado.modo == 1 && !framework_ja_falou {
+                events.push(EditEvent::begin(GestureId::new(estado.gesto), Mixed::Same(estado.valor_inicio), spec.label.into(), None));
+            }
+        }
+        if estado.modo == 1 && !framework_ja_falou {
+            let posicao = (spec.position_on(estado.valor_inicio, kelvin) + f64::from(delta.x) / f64::from(span.max(1.0))).clamp(0.0, 1.0);
+            let mut valor = spec.value_at_on(posicao, kelvin).clamp(spec.min, spec.max);
+            if spec.step > 0.0 {
+                valor = ((valor / spec.step).round() * spec.step).clamp(spec.min, spec.max);
+            }
+            events.push(EditEvent::update(GestureId::new(estado.gesto), valor));
+        } else if estado.modo == 2 {
+            let dy = pos.y - estado.ultimo_y;
+            if dy != 0.0 {
+                crate::mobile_shell::pedir_rolagem_painel(ui.ctx(), dy);
+                estado.rolagem_aplicada += dy;
+            }
+        }
+        estado.ultimo_y = pos.y;
+        ui.data_mut(|d| d.insert_temp(chave, estado));
+    }
+    if resposta.drag_stopped() || soltou_na_linha {
+        // Sem direção decidida (lote único): decide agora, pelo total.
+        if estado.modo == 0 {
+            let delta = pos - estado.inicio;
+            if delta.x.abs() >= delta.y.abs() && delta.x.abs() > 10.0 {
+                estado.modo = 1;
+                if !framework_ja_falou {
+                    events.push(EditEvent::begin(GestureId::new(estado.gesto), Mixed::Same(estado.valor_inicio), spec.label.into(), None));
+                }
+            }
+        }
+        if estado.modo == 1 && !framework_ja_falou {
+            let delta = pos - estado.inicio;
+            let posicao = (spec.position_on(estado.valor_inicio, kelvin) + f64::from(delta.x) / f64::from(span.max(1.0))).clamp(0.0, 1.0);
+            let mut valor = spec.value_at_on(posicao, kelvin).clamp(spec.min, spec.max);
+            if spec.step > 0.0 {
+                valor = ((valor / spec.step).round() * spec.step).clamp(spec.min, spec.max);
+            }
+            events.push(EditEvent::commit(GestureId::new(estado.gesto), Mixed::Same(estado.valor_inicio), valor));
+        }
+        ui.data_mut(|d| d.remove::<ToqueLinha>(chave));
+    }
+}
+
 fn field_on_inner(ui: &mut Ui, row: &Row<'_>, spoken: Option<&str>, kelvin: KelvinScale) -> Shown {
     let spec = row.spec;
     let name = crate::i18n::tr(row.label.unwrap_or(spec.label)).to_owned();
@@ -313,6 +447,7 @@ fn field_on_inner(ui: &mut Ui, row: &Row<'_>, spoken: Option<&str>, kelvin: Kelv
     // draft or gesture state, so a replay could keep showing the row as it was before a right click.
     let engaged =
         ui.data(|data| data.get_temp::<Engaged>(id.with("engaged"))).is_some_and(|engaged| engaged.held || ui.rect_contains_pointer(engaged.rect));
+    let cursor_antes = ui.cursor();
     let (_, record) = craft::ui::runtime::inspect::record(ui, row.record.unwrap_or_else(|| id.with("record")), |ui| {
         if engaged {
             let mut props = props;
@@ -329,6 +464,17 @@ fn field_on_inner(ui: &mut Ui, row: &Row<'_>, spoken: Option<&str>, kelvin: Kelv
     }
     if row.enabled {
         super::slider_wheel::consume_claim(ui, track.into_iter().chain(value_id));
+    }
+    // v14 (A32: "sliders NÃO funcionam"; lab S8 provou o arrasto preciso):
+    // no celular a LINHA INTEIRA do slider é o alvo de arrasto, com trava
+    // de direção — horizontal ajusta, vertical rola o painel. Sem isso, o
+    // arrasto de fundo da rolagem do painel ganhava do gesto do framework
+    // sempre que o dedo era impreciso (diagonal, press no rótulo acima do
+    // track, frame lento com eventos em lote): o painel rolava e o valor
+    // não mexia. Provado no teste dedo_impreciso_diagonal_rapido_e_em_lote.
+    if row.enabled && ui.is_enabled() && crate::mobile_shell::single_panel(ui.ctx()) && real(ui) {
+        let linha = Rect::from_min_max(cursor_antes.min, egui::pos2(cursor_antes.right(), ui.cursor().top().max(cursor_antes.top() + 48.0)));
+        toque_linha_inteira(ui, row, id, kelvin, span, linha, &mut events);
     }
     if real(ui)
         && let Some(value_id) = value_id

@@ -1,6 +1,6 @@
 use super::{
     Align2, ControlSpec, DevelopSettings, Icon, LightcraftApp, PhotoId, Section, Sense, SliderOut, Tokens, Track, Value, controls, divider, json,
-    pos2, section_header, vec2,
+    paint, pos2, section_header, vec2,
 };
 use crate::state::{InteractionOwner, SliderInteraction};
 use crate::widgets::{PANEL_LEFT, panel_row, slider_on};
@@ -429,6 +429,41 @@ pub(super) fn section(
 ) {
     use craft::ui::contract::{Props as _, ShowContainer as _};
     use craft::ui::menu::Menu;
+
+    // v14, celular: UMA ferramenta por vez. Os chips inferiores escolhem o
+    // grupo; aqui só o grupo escolhido desenha, sem a pilha de 8
+    // cabeçalhos roláveis roubando a tela da foto. Título compacto + olho
+    // de ligar/desligar a seção (sempre visível: sem hover no toque, o
+    // olho do cabeçalho grande nunca aparecia).
+    if crate::mobile_shell::single_panel(ui.ctx()) {
+        if crate::mobile_shell::grupo_editor(ui.ctx()) != id {
+            return;
+        }
+        let t = Tokens::get(ui.ctx());
+        let w = ui.available_width();
+        let (_, r) = ui.allocate_space(vec2(w, 36.0));
+        ui.painter().text(
+            pos2(r.left() + PANEL_LEFT, r.center().y),
+            Align2::LEFT_CENTER,
+            crate::i18n::tr(title),
+            Tokens::role(ui, TypeRole::Title),
+            t.text,
+        );
+        let on = d.section_enabled(id);
+        let eye = egui::Rect::from_center_size(pos2(r.right() - 28.0, r.center().y), vec2(48.0, 40.0));
+        let er = ui.interact(eye, ui.scope_id().with(("eye-movel", id)), Sense::click());
+        crate::widgets::register_response(&format!("sectionEye:{id}"), eye, &er);
+        let icone = egui::Rect::from_center_size(eye.center(), vec2(18.0, 18.0));
+        paint(ui.painter(), icone, Icon::Eye, if on { t.icon } else { t.text_disabled });
+        if !on {
+            ui.painter().line_segment([icone.left_bottom(), icone.right_top()], egui::Stroke::new(1.5, t.text_disabled));
+        }
+        if er.clicked() {
+            let _ = app.run("develop.sectionEnabled", json!({"section": id, "enabled": !on}));
+        }
+        body(app, ui, d);
+        return;
+    }
 
     let open = app.ui.section_open(id);
     // a dot after the title shows a section that differs from the photo's starting settings (issue #5674)

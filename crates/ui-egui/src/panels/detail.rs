@@ -203,9 +203,11 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     // (a preferencia do usuario nao muda; volta quando houver altura).
     // Biblioteca vazia na janela estreita: a filmstrip sai tambem — ela so
     // repetia "Sem fotos" embaixo do estado vazio unico do canvas (A32,
-    // v7). No desktop largo ela fica, como o original.
+    // v7). No celular (v14) ela sai sempre do Detail: cada dp é da foto
+    // ("foto pequena", A32 v13); trocar de foto é pela Biblioteca. No
+    // desktop largo ela fica, como o original.
     let empty_single = crate::mobile_shell::single_panel(ui.ctx()) && super::empty_library::shown(&app.session);
-    let show_film = app.ui.filmstrip && !fullscreen && !empty_single && !(crate::mobile_shell::single_panel(ui.ctx()) && full.height() < 300.0);
+    let show_film = app.ui.filmstrip && !fullscreen && !empty_single && !crate::mobile_shell::single_panel(ui.ctx());
     let film_h = if show_film { crate::state::film_height(app.ui.film_height, full.height()) } else { 0.0 };
     let canvas = Rect::from_min_max(full.min, pos2(full.right(), full.bottom() - film_h));
     app.canvas_rect = Some(canvas);

@@ -324,6 +324,13 @@ struct LightforgeApp {
     /// Último estado do modal Bem-vindo avisado ao dock Java (None =
     /// nunca avisado): o dock some enquanto o modal está aberto.
     modal_dock_notificado: Option<bool>,
+    /// Cartão "Última foto" (v13): id (caminho) da foto já dispensada
+    /// ou já vista fora da grade. Sem isto o cartão era fixo para
+    /// sempre (ultima_foto nunca limpa) cobrindo editor/painel, e o
+    /// Entendi só limpava as mensagens (lab S8 v12).
+    cartao_foto_dispensada: Option<String>,
+    /// Última view vista: navegar para fora da grade dispensa o cartão.
+    cartao_ultima_view: Option<lightcraft_ui_egui::state::ViewMode>,
 }
 
 impl LightforgeApp {
@@ -400,6 +407,8 @@ impl LightforgeApp {
             tour_marcador,
             tour_gravado,
             modal_dock_notificado: None,
+            cartao_foto_dispensada: None,
+            cartao_ultima_view: None,
         }
     }
 
@@ -749,11 +758,28 @@ impl eframe::App for LightforgeApp {
         // `show_action_dock`) — fileira única; a reserva Java só entra
         // se o egui nunca desenhar. Os botões flutuantes duplicavam o
         // dock e liam como remendo sobre a tela (v8, reprovado no A32).
-        // Cartao da biblioteca sobre o app: ultima foto importada com
-        // salvar/compartilhar (48dp) e as mensagens recentes, com botao
-        // Entendi para dispensar. Some quando nao ha nada a mostrar.
+        // Cartão da biblioteca (v13): última foto com salvar/compartilhar
+        // e mensagens recentes — SÓ na grade, dispensável (Fechar,
+        // Entendi ou arrastar) e some ao navegar. Na v12 ele era fixo
+        // sobre editor/biblioteca cobrindo o painel: ultima_foto nunca
+        // limpa e o Entendi só limpava as mensagens (lab S8).
         let ultima = crate::ponte_android::ultima_foto();
-        if ultima.is_some() || !self.mensagens.is_empty() {
+        let view_atual = self.app.ui.view;
+        if self.cartao_ultima_view != Some(view_atual) {
+            if self.cartao_ultima_view.is_some() && !view_atual.is_grid() {
+                if let Some(foto) = &ultima {
+                    self.cartao_foto_dispensada = Some(foto.hash.clone());
+                }
+            }
+            self.cartao_ultima_view = Some(view_atual);
+        }
+        let foto_no_cartao = ultima
+            .as_ref()
+            .filter(|foto| self.cartao_foto_dispensada.as_deref() != Some(foto.hash.as_str()));
+        let mostrar_cartao =
+            view_atual.is_grid() && (foto_no_cartao.is_some() || !self.mensagens.is_empty());
+        if mostrar_cartao {
+            let mut dispensar = false;
             let insets = lightcraft_ui_egui::mobile_shell::safe_insets(ui.ctx());
             let plan = lightcraft_ui_egui::mobile_shell::plan_for(ui.ctx());
             let nav_h = if plan.bottom_nav_visible { plan.bottom_nav_height_dp.max(56.0) } else { 0.0 };
@@ -771,8 +797,26 @@ impl eframe::App for LightforgeApp {
                         .inner_margin(14.0)
                         .show(ui, |ui| {
                             ui.set_max_width(340.0);
-                            if let Some(foto) = &ultima {
-                                ui.label(format!("Ultima foto: {}", foto.nome_original));
+                            // Arrastar o cartão dispensa (alça no topo).
+                            let alca = ui.allocate_response(
+                                egui::vec2(ui.available_width(), 24.0),
+                                egui::Sense::drag(),
+                            );
+                            ui.painter().rect_filled(
+                                egui::Rect::from_center_size(alca.rect.center(), egui::vec2(48.0, 5.0)),
+                                3.0,
+                                egui::Color32::from_rgb(0x55, 0x55, 0x60),
+                            );
+                            if alca.dragged() && alca.drag_delta().length() > 24.0 {
+                                dispensar = true;
+                            }
+                            if let Some(foto) = foto_no_cartao {
+                                ui.horizontal(|ui| {
+                                    ui.label(format!("Última foto: {}", foto.nome_original));
+                                    if ui.add_sized([48.0, 48.0], egui::Button::new("✕")).clicked() {
+                                        dispensar = true;
+                                    }
+                                });
                                 ui.horizontal(|ui| {
                                     if ui.add_sized([150.0, 48.0], egui::Button::new("Salvar na galeria")).clicked() {
                                         crate::ponte_android::exportar_ultima_para_galeria();
@@ -785,13 +829,17 @@ impl eframe::App for LightforgeApp {
                             for mensagem in self.mensagens.iter().rev().take(10) {
                                 ui.label(mensagem);
                             }
-                            if !self.mensagens.is_empty()
-                                && ui.add_sized([120.0, 48.0], egui::Button::new("Entendi")).clicked()
-                            {
-                                self.mensagens.clear();
+                            if ui.add_sized([120.0, 48.0], egui::Button::new("Entendi")).clicked() {
+                                dispensar = true;
                             }
                         });
                 });
+            if dispensar {
+                self.mensagens.clear();
+                if let Some(foto) = &ultima {
+                    self.cartao_foto_dispensada = Some(foto.hash.clone());
+                }
+            }
         }
     }
 }

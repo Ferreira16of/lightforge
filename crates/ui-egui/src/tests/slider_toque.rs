@@ -74,9 +74,11 @@ fn arrastar_dedo(h: &mut Headless, start: egui::Pos2) {
 fn exposicao_visivel(h: &mut Headless) -> egui::Rect {
     for _ in 0..16 {
         let track = widget(h, "slider:light.exposure");
-        // Dentro da janela de rolagem do painel (450–716, acima da
-        // navegação inferior), com folga pras bordas.
-        if track.center().y < 680.0 && track.center().y > 500.0 {
+        // Inteiro na tela, acima da navegação inferior (716), com folga
+        // pras bordas. Na v14 a Exposição já nasce visível (grupo Luz,
+        // sem histograma/cabeçalho antes); antes ela vinha debaixo da
+        // dobra e a roda abaixo trazia ela pra cá.
+        if track.bottom() < 700.0 && track.top() > 120.0 {
             // Dedo saiu da tela depois de rolar: sem hover antes do press.
             h.events.push(egui::Event::PointerGone);
             for _ in 0..10 {
@@ -134,4 +136,178 @@ fn dedo_impreciso_ainda_pega_o_slider_no_celular() {
         eprintln!("dy={dy}: {antes} -> {depois} (track {track:?})");
         assert!(depois > antes + 0.5, "dedo {dy}dp do centro não pegou o slider: {antes} -> {depois}");
     }
+}
+
+/// Arrasto de dedo com trajetória livre: `passos` são deslocamentos
+/// acumulados a partir de `start`. `lote_unico` entrega press, moves e
+/// release num frame só — é o que acontece num aparelho lento (A32 com
+/// foto real renderizando): o frame demora e os eventos do dedo chegam
+/// todos juntos no frame seguinte.
+fn arrastar_trajetoria(h: &mut Headless, start: egui::Pos2, passos: &[egui::Vec2], lote_unico: bool) {
+    let toque = |phase: egui::TouchPhase, pos: egui::Pos2| egui::Event::Touch {
+        device_id: egui::TouchDeviceId(1),
+        id: egui::TouchId(0),
+        phase,
+        pos,
+        force: None,
+    };
+    let botao = |pos: egui::Pos2, pressed: bool| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    h.events.push(toque(egui::TouchPhase::Start, start));
+    h.events.push(egui::Event::PointerMoved(start));
+    h.events.push(botao(start, true));
+    if !lote_unico {
+        h.step();
+    }
+    let mut at = start;
+    for passo in passos {
+        at = start + *passo;
+        h.events.push(toque(egui::TouchPhase::Move, at));
+        h.events.push(egui::Event::PointerMoved(at));
+        if !lote_unico {
+            h.step();
+        }
+    }
+    h.events.push(toque(egui::TouchPhase::End, at));
+    h.events.push(botao(at, false));
+    h.events.push(egui::Event::PointerGone);
+    h.step();
+    h.settle(SETTLE);
+}
+
+/// v14 (A32 do Anthony: "sliders NÃO funcionam", lab S8 provou o arrasto
+/// preciso): o dedo real não arrasta em linha reta, rápido nem sempre no
+/// centro do track — e num aparelho lento os eventos chegam em lote.
+/// Cada trajetória tem que mudar o valor E o render, sem o painel rolar
+/// junto. Antes da v14 o press no rótulo (acima do track) caía no
+/// arrasto de fundo da rolagem e o slider nem começava.
+#[test]
+fn dedo_impreciso_diagonal_rapido_e_em_lote_mexe_o_slider() {
+    // (nome, deslocamento inicial do press a partir do centro do track,
+    // trajetória acumulada, lote único)
+    let casos: &[(&str, egui::Vec2, &[egui::Vec2], bool)] = &[
+        (
+            "diagonal forte",
+            egui::Vec2::ZERO,
+            &[
+                egui::vec2(12.0, 9.0),
+                egui::vec2(24.0, 18.0),
+                egui::vec2(36.0, 27.0),
+                egui::vec2(48.0, 36.0),
+                egui::vec2(60.0, 45.0),
+                egui::vec2(72.0, 54.0),
+                egui::vec2(84.0, 63.0),
+                egui::vec2(96.0, 72.0),
+            ],
+            false,
+        ),
+        (
+            "rápido, dois moves",
+            egui::Vec2::ZERO,
+            &[egui::vec2(45.0, 6.0), egui::vec2(90.0, 10.0)],
+            false,
+        ),
+        (
+            "lote único (frame lento)",
+            egui::Vec2::ZERO,
+            &[
+                egui::vec2(15.0, 4.0),
+                egui::vec2(35.0, 9.0),
+                egui::vec2(60.0, 14.0),
+                egui::vec2(90.0, 18.0),
+            ],
+            true,
+        ),
+        (
+            "vertical primeiro, depois horizontal",
+            egui::Vec2::ZERO,
+            &[
+                egui::vec2(2.0, 12.0),
+                egui::vec2(4.0, 24.0),
+                egui::vec2(20.0, 28.0),
+                egui::vec2(40.0, 30.0),
+                egui::vec2(65.0, 32.0),
+                egui::vec2(90.0, 34.0),
+            ],
+            false,
+        ),
+    ];
+    for (nome, inicio, passos, lote) in casos {
+        let mut h = celular_editando();
+        let track = exposicao_visivel(&mut h);
+        let antes = valor(&h, "light.exposure");
+        let pixels_antes = h.paint().pixels.clone();
+        arrastar_trajetoria(&mut h, track.center() + *inicio, passos, *lote);
+        let depois = valor(&h, "light.exposure");
+        eprintln!("{nome}: {antes} -> {depois} (track {track:?})");
+        assert!(depois > antes + 0.4, "{nome}: exposição não mexeu: {antes} -> {depois}");
+        let track_depois = widget(&h, "slider:light.exposure");
+        assert!(
+            (track_depois.center().y - track.center().y).abs() < 3.0,
+            "{nome}: painel rolou junto com o arrasto horizontal: {track:?} -> {track_depois:?}"
+        );
+        let pixels_depois = h.paint().pixels.clone();
+        assert_ne!(pixels_antes, pixels_depois, "{nome}: render não mudou com o valor");
+    }
+    // Press no rótulo da linha (acima do track, onde o dedo pousa
+    // cobrindo o thumb): arrastar na horizontal é o slider, não a
+    // rolagem do painel.
+    let mut h = celular_editando();
+    let track = exposicao_visivel(&mut h);
+    let rotulo = widget(&h, "sliderLabel:light.exposure");
+    let antes = valor(&h, "light.exposure");
+    let inicio = egui::pos2(track.center().x, rotulo.center().y);
+    arrastar_trajetoria(
+        &mut h,
+        inicio,
+        &[
+            egui::vec2(15.0, 3.0),
+            egui::vec2(35.0, 6.0),
+            egui::vec2(60.0, 9.0),
+            egui::vec2(90.0, 12.0),
+        ],
+        false,
+    );
+    let depois = valor(&h, "light.exposure");
+    eprintln!("press no rótulo {inicio:?} (track {track:?}): {antes} -> {depois}");
+    assert!(depois > antes + 0.4, "press no rótulo não pegou o slider: {antes} -> {depois}");
+    let track_depois = widget(&h, "slider:light.exposure");
+    assert!(
+        (track_depois.center().y - track.center().y).abs() < 3.0,
+        "press no rótulo rolou o painel: {track:?} -> {track_depois:?}"
+    );
+}
+
+/// v14: arrasto vertical começando em cima do slider continua rolando o
+/// painel (trava de direção: vertical rola, horizontal ajusta) — sem
+/// mudar o valor.
+#[test]
+fn dedo_vertical_sobre_o_slider_rola_o_painel_sem_mudar_valor() {
+    let mut h = celular_editando();
+    let track = exposicao_visivel(&mut h);
+    let antes = valor(&h, "light.exposure");
+    arrastar_trajetoria(
+        &mut h,
+        track.center(),
+        &[
+            egui::vec2(2.0, -15.0),
+            egui::vec2(3.0, -35.0),
+            egui::vec2(4.0, -60.0),
+            egui::vec2(5.0, -90.0),
+            egui::vec2(6.0, -120.0),
+        ],
+        false,
+    );
+    let depois = valor(&h, "light.exposure");
+    let track_depois = widget(&h, "slider:light.exposure");
+    eprintln!("vertical: valor {antes} -> {depois}, track {track:?} -> {track_depois:?}");
+    assert!((depois - antes).abs() < 0.05, "arrasto vertical mudou o valor: {antes} -> {depois}");
+    assert!(
+        track_depois.center().y < track.center().y - 30.0,
+        "arrasto vertical não rolou o painel: {track:?} -> {track_depois:?}"
+    );
 }

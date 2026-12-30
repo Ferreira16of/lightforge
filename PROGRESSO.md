@@ -293,3 +293,33 @@ Código: `lightcraft/` (clone raso, commit `d7516bd`).
   lightforge-release-debugsigned.apk. NÃO provado: nada disto rodou
   ainda no Galaxy A32 — tela, import, câmera/cor e crash só o
   aparelho do Anthony prova; 8/10 até ele confirmar.
+- v9–v13 (2026-12-28/29): iterações de aparelho real — importação,
+  navegação de 6 destinos, sliders com alvo de 48dp, cartão "Última
+  foto" dispensável e aviso "Entendi" uma vez só (v13, versionCode
+  13). Anthony reprovou a v13 no Galaxy A32 em 2026-12-29 20:30:
+  muita coisa numa tela só, foto pequena, sliders não funcionam no
+  dedo dele (o lab Galaxy S8 tinha provado arrasto preciso na v12).
+- v14 (2026-12-30, versionCode 14, 0.24.0-lightforge.14): editor
+  mobile simplificado — foto grande (folha do editor com teto de 34%
+  do corpo no retrato, sem filmstrip no celular), chips fixos
+  Luz/Cor/Efeitos/Detalhe/Óptica/Ajustes/Desfoque/canais/Calibração
+  trocando UM grupo de sliders por vez, histograma/scopes/perfil/
+  Auto só no grupo Ajustes. Slider: a linha inteira (rótulo+valor+
+  track) captura o arrasto com trava de direção — horizontal ajusta
+  e nunca rola o painel, vertical rola o painel sem mudar o valor,
+  troca de direção no meio desfaz o anterior; press longe do thumb
+  não salta o valor; lote único press+moves+release num frame só
+  (frame lento) também ajusta. Causa sustentada por teste que
+  falhava antes: press fora do track (rótulo) ou arrasto diagonal
+  caía no drag de fundo da rolagem do painel e o valor não mexia.
+  normalizar_toque também injeta PointerMoved que faltar no Move/End.
+  Testes direcionados 15/15 (dedo_/editor_mobile/toque_/
+  biblioteca_vazia/navegacao/aviso; suíte completa não rodada),
+  prints 411x914 e 360x740 conferidos visualmente. APK
+  lightforge-v14.apk: 25.479.947 bytes, SHA256
+  8ad6126bfd24e59a55a151e4f046934984cce3ca324ce8dd1fddcd86cdda077f,
+  applicationId br.ferreira.lightforge, mesma chave da v13
+  (cert 7381a2dc...c195), zipalign -P 16 OK, ponte JNI OK.
+  Link público: upload aguardando aprovação (cartão expirou sem
+  resposta em 2026-12-30; nada foi enviado). NÃO provado no Galaxy
+  A32 — aprovação é do Anthony no aparelho dele; segue 8/10.

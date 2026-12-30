@@ -635,7 +635,10 @@ pub fn flyout_row(ui: &mut Ui, id: &str, title: &str, icon: Icon, open: bool) ->
     let t = Tokens::get(ui.ctx());
     let font = Tokens::role(ui, TypeRole::BodyStrong);
     let w = ui.available_width();
-    let (_, outer) = ui.allocate_space(vec2(w, 40.0));
+    // v14: no celular a linha de flyout (Curva, Misturador…) é alvo de
+    // dedo de verdade, não linha de mouse de 40dp.
+    let altura = if crate::mobile_shell::single_panel(ui.ctx()) { 52.0 } else { 40.0 };
+    let (_, outer) = ui.allocate_space(vec2(w, altura));
     let r = Rect::from_min_max(pos2(outer.left() + 16.0, outer.top() + 4.0), pos2(outer.right() - 16.0, outer.bottom() - 4.0));
     let resp = HitArea::new(title.to_string(), ui.scope_id().with(("flyout", id))).widget(format!("flyout:{id}")).expanded(open).show_at(ui, r);
     let p = ui.painter();

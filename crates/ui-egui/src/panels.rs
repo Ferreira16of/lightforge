@@ -164,6 +164,17 @@ pub fn toast(app: &mut LightcraftApp, ctx: &egui::Context) {
     if app.ui.metadata_failed_toast.as_ref().is_some_and(|(_, until)| now > *until) {
         app.ui.metadata_failed_toast = None;
     }
+    // Lightforge v13: aviso "Entendi" uma vez só por texto — dispensado,
+    // o mesmo texto não volta a cobrir o conteúdo (lab S8 v12).
+    if persistent
+        && let Some((text, _, _)) = &app.ui.toast
+        && ctx.data(|d| {
+            d.get_temp::<std::collections::HashSet<String>>(egui::Id::unique("toast-entendi-visto"))
+                .is_some_and(|vistos| vistos.contains(text))
+        })
+    {
+        app.ui.toast = None;
+    }
     let shown = if persistent {
         app.ui.toast.as_ref().map(|(text, until, _)| (text.clone(), *until)).or_else(|| shown_toast(&app.ui, now))
     } else {
@@ -194,6 +205,15 @@ pub fn toast(app: &mut LightcraftApp, ctx: &egui::Context) {
     }
     toast_live_region(ctx, ends, text, rect);
     if !under && toast_dismissed(ctx, rect) {
+        if persistent && let Some((text, _, _)) = &app.ui.toast {
+            let text = text.clone();
+            ctx.data_mut(|d| {
+                d.get_temp_mut_or_default::<std::collections::HashSet<String>>(
+                    egui::Id::unique("toast-entendi-visto"),
+                )
+                .insert(text);
+            });
+        }
         app.ui.toast = None;
         app.ui.kept_wb_toast = None;
         app.ui.metadata_failed_toast = None;

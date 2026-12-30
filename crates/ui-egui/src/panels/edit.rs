@@ -272,6 +272,64 @@ fn camera_line(app: &LightcraftApp, ui: &mut egui::Ui, id: PhotoId, t: &Tokens) 
     });
 }
 
+/// Grupos do editor do celular (v14): UMA ferramenta por vez. O padrão é
+/// Luz — Exposição visível sem rolar. Ajustes guarda o que antes roubava
+/// a tela por padrão: histograma, câmera, Auto/B&W/HDR, perfil.
+const GRUPOS_MOVEL: &[(&str, &str)] = &[
+    ("light", "Light"),
+    ("color", "Color"),
+    ("effects", "Effects"),
+    ("detail", "Detail"),
+    ("optics", "Optics"),
+    ("ajustes", "Adjustments"),
+    ("lensBlur", "Lens Blur"),
+    ("channelMixer", "Channel Mixer"),
+    ("calibration", "Calibration"),
+];
+
+/// Chips de grupo do editor do celular, fixos acima da lista rolável
+/// (não somem ao rolar). Alvo de 48dp, rolagem horizontal quando não
+/// cabem, selecionado em destaque com as cores do tema.
+pub(crate) fn chips_movel(ui: &mut egui::Ui) {
+    let t = Tokens::get(ui.ctx());
+    let atual = crate::mobile_shell::grupo_editor(ui.ctx());
+    egui::Frame::NONE.inner_margin(egui::Margin::symmetric(8, 2)).show(ui, |ui| {
+        egui::ScrollArea::horizontal().id_salt("lightforge-chips-grupo").auto_shrink([false, true]).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                for (grupo, titulo) in GRUPOS_MOVEL {
+                    // Rótulo curto no chip: o nome inteiro da seção continua
+                    // no título do grupo aberto.
+                    let rotulo = match *grupo {
+                        "lensBlur" => crate::i18n::tr("Lens Blur").split_whitespace().next().unwrap_or("Lens Blur").to_string(),
+                        "channelMixer" => {
+                            let inteiro = crate::i18n::tr("Channel Mixer").to_string();
+                            inteiro.split_whitespace().last().unwrap_or("Channel Mixer").to_string()
+                        }
+                        _ => crate::i18n::tr(titulo).to_string(),
+                    };
+                    let largura = (rotulo.chars().count() as f32 * 8.5 + 30.0).clamp(72.0, 150.0);
+                    let selecionado = atual == *grupo;
+                    let botao = egui::Button::new(egui::RichText::new(&rotulo).font(Tokens::role(ui, TypeRole::BodyStrong)).color(if selecionado {
+                        t.on_accent
+                    } else {
+                        t.text_label
+                    }))
+                    .fill(if selecionado { t.accent } else { t.inset })
+                    .stroke(egui::Stroke::new(1.0, if selecionado { t.accent } else { t.button_border }))
+                    .corner_radius(24.0)
+                    .min_size(vec2(largura, 48.0));
+                    let resp = ui.add(botao);
+                    crate::widgets::register_response(&format!("chip:{grupo}"), resp.rect, &resp);
+                    if resp.clicked() && !selecionado {
+                        crate::mobile_shell::set_grupo_editor(ui.ctx(), grupo);
+                    }
+                }
+            });
+        });
+    });
+}
+
 pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
     value_keys::guard(app, ui.ctx());
     let gap = craft::ui::runtime::env::Env::of(ui).tokens.space.gap;
@@ -298,12 +356,30 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
     }
     let preview_only = app.session.catalog.photo(id).and_then(|p| p.preview_only.clone());
 
-    if app.ui.soft_proof {
-        soft_proofing(app, ui, id);
-    }
-    camera_line(app, ui, id, &t);
-    // header: Edit + Auto / B&W / HDR
+    // v14, celular: UMA ferramenta por vez (chips em `chips_movel`). O
+    // cabeçalho inteiro — histograma, câmera, Auto/B&W/HDR, Auto Fix,
+    // perfil — mora no grupo Ajustes; nos grupos de slider a tela é da
+    // foto e de poucos sliders. No desktop, tudo como sempre.
+    let movel = crate::mobile_shell::single_panel(ui.ctx());
+    let grupo = if movel { crate::mobile_shell::grupo_editor(ui.ctx()) } else { String::new() };
+    let cabecalho = !movel || grupo == "ajustes";
     let mut reset_clicked = false;
+    if cabecalho {
+        if movel {
+            if app.ui.histogram {
+                histogram(app, ui, id);
+            }
+            super::scopes::request_frame(app, ui, id);
+            if app.ui.pixel_values {
+                super::pixel_values::show(app, ui, id);
+            }
+            super::scopes::show(app, ui, id);
+        }
+        if app.ui.soft_proof {
+            soft_proofing(app, ui, id);
+        }
+        camera_line(app, ui, id, &t);
+        // header: Edit + Auto / B&W / HDR
     let (hr, _) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
     ui.painter().text(
         pos2(hr.left() + PANEL_LEFT, hr.bottom() - 10.0),
@@ -343,8 +419,9 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
             }
         }
     });
-    if let Some(why) = &preview_only {
-        egui::Frame::NONE.inner_margin(panel_margin(0.0, gap.section)).show(ui, |ui| preview_only_panel_notice(app, ui, "edit", id, why));
+        if let Some(why) = &preview_only {
+            egui::Frame::NONE.inner_margin(panel_margin(0.0, gap.section)).show(ui, |ui| preview_only_panel_notice(app, ui, "edit", id, why));
+        }
     }
     let n = app.session.selection.ids.len();
     if n > 1 && matches!(app.ui.view, crate::state::ViewMode::PhotoGrid | crate::state::ViewMode::SquareGrid) {
@@ -366,6 +443,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
             });
         });
     }
+    if cabecalho {
     divider(ui);
     // profile row
     egui::Frame::NONE.inner_margin(panel_margin(gap.section, gap.section)).show(ui, |ui| {
@@ -456,6 +534,9 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
         });
     }
     divider(ui);
+    } else {
+        end_hidden_drag(app, "profile.amount");
+    }
 
     section(app, ui, &d, "light", "Light", |app, ui, d| {
         hdr_row(app, ui, d, id);

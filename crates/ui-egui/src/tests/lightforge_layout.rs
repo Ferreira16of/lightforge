@@ -334,3 +334,76 @@ fn aviso_entendi_uma_vez_so() {
     assert!(!textos.contains("Foto importada"), "aviso dispensado não volta:\n{textos}");
     gravar_print(&h, "editor-sem-aviso-411x914");
 }
+
+/// v14: editor do celular simplificado — foto grande, chips de grupo,
+/// UMA ferramenta por vez (Luz primeiro, Exposição visível sem rolar),
+/// sem histograma/perfil/cabeçalho roubando a tela. Ajustes guarda o
+/// resto. Anthony reprovou a v13: "muita coisa numa tela só, foto
+/// pequena".
+#[test]
+fn editor_mobile_um_grupo_por_vez_foto_grande() {
+    for (size, nome) in [([411.0, 914.0], "editor-v14-411x914"), ([360.0, 740.0], "editor-v14-360x740")] {
+        let mut app = LightcraftApp::new(lightcraft_engine::Session::with_demo(), Services { png: None, ..Default::default() });
+        app.ui.language = crate::i18n::Locale::PtBr;
+        app.ui.settings.gpu = false;
+        app.ui.view = ViewMode::Detail;
+        app.ui.right = RightPanel::Edit;
+        let mut h = Headless::new(app, size, 1.0);
+        crate::mobile_shell::set_safe_insets(
+            &h.view.ctx,
+            crate::mobile_shell::SafeInsets { top: 24.0, bottom: 16.0, left: 0.0, right: 0.0 },
+        );
+        h.step();
+        h.settle(Duration::from_secs(5));
+        h.step();
+        gravar_print(&h, nome);
+        // Chips visíveis, alvo de dedo, dentro da tela.
+        for chip in ["chip:light", "chip:color", "chip:effects"] {
+            let r = rect(&h, chip);
+            dentro(r, size, chip);
+            assert!(r.height() >= 48.0, "{chip} abaixo do alvo de toque: {r:?}");
+        }
+        // Foto com a maior parte da tela.
+        let canvas = h.app.canvas_rect.expect("canvas do editor");
+        assert!(canvas.height() > size[1] * 0.44, "{nome}: foto pequena demais, canvas {canvas:?} em {size:?}");
+        // Exposição visível sem rolar, acima da navegação.
+        let track = rect(&h, "slider:light.exposure");
+        dentro(track, size, "slider:light.exposure");
+        assert!(track.height() >= 48.0, "alvo do slider menor que 48dp: {track:?}");
+        let nav = rect(&h, "bottomnav:library");
+        assert!(track.bottom() < nav.top(), "{nome}: slider atrás da navegação: {track:?} nav {nav:?}");
+        let textos = h.painted_text().join("\n");
+        for esperado in ["Luz", "Cor", "Efeitos", "Exposição", "Contraste"] {
+            assert!(textos.contains(esperado), "{nome}: falta {esperado:?} em:\n{textos}");
+        }
+        for proibido in ["Histograma", "Perfil", "Auto Fix", "Temperatura", "Intensidade", "Saturação"] {
+            assert!(!textos.contains(proibido), "{nome}: {proibido:?} roubando a tela do grupo Luz em:\n{textos}");
+        }
+        // Tocar no chip Cor troca o grupo inteiro.
+        let cor = rect(&h, "chip:color");
+        let centro = cor.center();
+        h.events.push(egui::Event::PointerMoved(centro));
+        h.events.push(egui::Event::PointerButton { pos: centro, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE });
+        h.step();
+        h.events.push(egui::Event::PointerButton { pos: centro, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE });
+        h.events.push(egui::Event::PointerGone);
+        h.step();
+        h.settle(Duration::from_secs(5));
+        h.step();
+        let textos = h.painted_text().join("\n");
+        assert!(textos.contains("Balanço de branco"), "{nome}: grupo Cor sem Balanço de branco em:\n{textos}");
+        assert!(!textos.contains("Exposição"), "{nome}: Exposição vazou pro grupo Cor em:\n{textos}");
+        // Ajustes guarda histograma, perfil e Auto Fix.
+        crate::mobile_shell::set_grupo_editor(&h.view.ctx, "ajustes");
+        h.step();
+        h.settle(Duration::from_secs(5));
+        h.step();
+        if size[0] > 400.0 {
+            gravar_print(&h, "editor-v14-ajustes-411x914");
+        }
+        let textos = h.painted_text().join("\n");
+        for esperado in ["Auto Fix", "ISO 100"] {
+            assert!(textos.contains(esperado), "{nome}: Ajustes sem {esperado:?} em:\n{textos}");
+        }
+    }
+}

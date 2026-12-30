@@ -1826,9 +1826,15 @@ fn responsive_workspace(app: &crate::LightcraftApp, ui: &egui::Ui) -> Option<(Wo
             // Foto dominante: na metade (estado padrão) a folha fica
             // em no máximo 44% do corpo — a foto manda e os ajustes
             // rolam dentro da folha. Expandida é escolha explícita
-            // (toque na alça) e pode passar disso.
+            // (toque na alça) e pode passar disso. No EDITOR (v14) o
+            // teto é 34%: chips + título do grupo + ~2 sliders, e a
+            // foto fica com a maior parte da tela ("foto pequena",
+            // A32 v13). Quem quer mais lista expande na alça.
+            let editor = app.ui.right == crate::state::RightPanel::Edit
+                && matches!(app.ui.view, crate::state::ViewMode::Detail);
             let max_sheet = match state {
                 crate::mobile_layout::SheetState::Expanded => (body.height() - 160.0).max(body.height() * 0.6),
+                _ if editor => body.height() * 0.34,
                 _ => body.height() * 0.44,
             };
             let sheet_h = wanted.min(max_sheet).clamp(64.0, (body.height() - 120.0).max(64.0));
@@ -1856,12 +1862,14 @@ fn responsive_workspace(app: &crate::LightcraftApp, ui: &egui::Ui) -> Option<(Wo
     Some((workspace, sheet_top))
 }
 
-/// Alça da folha inferior: alvo de toque de 96×48dp sobre a borda da folha,
+/// Alça da folha inferior: alvo de toque de 96×32dp sobre a borda da folha,
 /// toque alterna espiada → metade → expandida. Sem hover, sem arrastar
-/// preciso: um toque grande resolve.
+/// preciso: um toque grande resolve. (v14: 32dp de altura, não 48 — o
+/// overlay antigo descia 24dp pra dentro da folha e roubava o press do
+/// centro da linha de chips do editor.)
 fn sheet_handle(ui: &mut egui::Ui, sheet_top: f32) {
     let body = ui.max_rect();
-    let rect = egui::Rect::from_center_size(egui::pos2(body.center().x, sheet_top), egui::vec2(96.0, 48.0));
+    let rect = egui::Rect::from_center_size(egui::pos2(body.center().x, sheet_top), egui::vec2(96.0, 32.0));
     let response = ui.interact(rect, egui::Id::unique("lightforge-sheet-handle"), egui::Sense::click());
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, crate::i18n::tr("Adjustments sheet"))

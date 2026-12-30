@@ -190,6 +190,59 @@ pub fn open_camera() -> bool {
     }
 }
 
+/// Grupo de ajustes aberto no editor do celular (v14): UMA ferramenta por
+/// vez, escolhida nos chips inferiores do painel (Luz, Cor, Efeitos…).
+/// Antes todas as seções moravam numa lista rolável gigante com
+/// histograma, câmera, perfil e 8 cabeçalhos antes do primeiro slider —
+/// "muita coisa numa tela só, foto pequena" (A32, v13). O padrão é Luz:
+/// Exposição é o primeiro slider, visível sem rolar nada.
+pub fn grupo_editor(ctx: &egui::Context) -> String {
+    ctx.data(|d| d.get_temp::<String>(egui::Id::unique("lightforge-grupo-editor")))
+        .unwrap_or_else(|| "light".to_string())
+}
+
+pub fn set_grupo_editor(ctx: &egui::Context, grupo: &str) {
+    ctx.data_mut(|d| {
+        d.insert_temp(egui::Id::unique("lightforge-grupo-editor"), grupo.to_string());
+        // Trocar de grupo volta a lista pro topo: o grupo novo começa do
+        // primeiro slider, não da rolagem do grupo anterior.
+        d.insert_temp(egui::Id::unique("lightforge-painel-topo"), true);
+    });
+    ctx.request_repaint();
+}
+
+/// O painel direito deve voltar ao topo neste passe (troca de grupo).
+pub fn take_painel_topo(ctx: &egui::Context) -> bool {
+    ctx.data_mut(|d| d.remove_temp::<bool>(egui::Id::unique("lightforge-painel-topo"))).unwrap_or(false)
+}
+
+/// Rolagem vertical pedida pelo arrasto sobre um slider (v14, trava de
+/// direção): dedo que desce num slider e arrasta na VERTICAL rola o
+/// painel; na horizontal ajusta o valor e nunca rola. Quem aplica é o
+/// painel direito, no passe seguinte, sobre o offset da rolagem dele.
+pub fn pedir_rolagem_painel(ctx: &egui::Context, dy: f32) {
+    if !dy.is_finite() || dy == 0.0 {
+        return;
+    }
+    ctx.data_mut(|d| {
+        let key = egui::Id::unique("lightforge-painel-rolagem-dy");
+        let atual = d.get_temp::<f32>(key).unwrap_or(0.0);
+        d.insert_temp(key, atual + dy);
+    });
+    ctx.request_repaint();
+}
+
+pub fn take_rolagem_painel(ctx: &egui::Context) -> f32 {
+    ctx.data_mut(|d| d.remove_temp::<f32>(egui::Id::unique("lightforge-painel-rolagem-dy"))).unwrap_or(0.0)
+}
+
+/// Offset de rolagem do painel direito no começo do passe (o painel
+/// grava; a trava de direção lê pra desfazer a rolagem exata ao trocar
+/// de vertical pra horizontal, sem passar do topo).
+pub fn offset_painel(ctx: &egui::Context) -> f32 {
+    ctx.data(|d| d.get_temp::<f32>(egui::Id::unique("right-scroll-offset"))).unwrap_or(0.0)
+}
+
 /// Normaliza o toque Android antes do egui processar (host chama no
 /// `raw_input_hook`, antes do gancho do app). O egui-winit emula o dedo
 /// primário como `PointerMoved`/`PointerButton`, mas com dois buracos que
@@ -201,10 +254,17 @@ pub fn open_camera() -> bool {
 ///   "pressionado" para sempre e o clique nunca completa.
 /// - Dedo que desce/sobe sem o `PointerButton` emulado (outra rota de
 ///   entrada, filtro no caminho): sem press/release não há clique nenhum.
+/// - Dedo que MOVE sem o `PointerMoved` emulado (v14): o egui só sabe
+///   onde o ponteiro está pelo `PointerMoved`; sem ele o press e o
+///   release acontecem no mesmo lugar e nenhum arrasto (slider!) anda,
+///   embora botão continue clicando. É uma diferença plausível entre
+///   rotas de entrada de aparelhos/versões do Android — o lab S8 provou
+///   o slider, o A32 não.
 ///
-/// Aqui: dedo primário que desce sem press ganha press; que sobe ou é
-/// cancelado sem release ganha release (cancelamento também, antes do
-/// `PointerGone`). Press/release que já vieram do egui-winit não duplicam.
+/// Aqui: dedo primário que desce sem press ganha press; que move sem
+/// `PointerMoved` naquela posição ganha um; que sobe ou é cancelado sem
+/// release ganha `PointerMoved` final + release (cancelamento também,
+/// antes do `PointerGone`). Evento que já veio do egui-winit não duplica.
 /// `dedo_primario` é o estado entre frames, guardado pelo host: o id do
 /// dedo que virou o ponteiro (segundo dedo não solta o clique do
 /// primeiro). Devolve quantos eventos foram injetados (o host registra
@@ -216,6 +276,14 @@ pub fn normalizar_toque(raw: &mut egui::RawInput, dedo_primario: &mut Option<egu
     let tem_release = raw.events.iter().any(|e| {
         matches!(e, egui::Event::PointerButton { button: egui::PointerButton::Primary, pressed: false, .. })
     });
+    let movidos: Vec<egui::Pos2> = raw
+        .events
+        .iter()
+        .filter_map(|e| match e {
+            egui::Event::PointerMoved(pos) => Some(*pos),
+            _ => None,
+        })
+        .collect();
     let mut injetados = 0;
     let mut eventos = Vec::with_capacity(raw.events.len() + 2);
     for evento in std::mem::take(&mut raw.events) {
@@ -243,10 +311,27 @@ pub fn normalizar_toque(raw: &mut egui::RawInput, dedo_primario: &mut Option<egu
                     injetados += 2;
                 }
             }
+            egui::Event::Touch { phase: egui::TouchPhase::Move, pos, id, .. } => {
+                let (pos, id) = (*pos, *id);
+                eventos.push(evento);
+                // Move sem PointerMoved emulado: o ponteiro do egui ficaria
+                // parado no press e o arrasto não andaria (slider morto).
+                if *dedo_primario == Some(id) && !movidos.contains(&pos) {
+                    eventos.push(egui::Event::PointerMoved(pos));
+                    injetados += 1;
+                }
+            }
             egui::Event::Touch { phase: egui::TouchPhase::End | egui::TouchPhase::Cancel, pos, id, .. } => {
                 let (pos, id) = (*pos, *id);
                 eventos.push(evento);
                 if *dedo_primario == Some(id) && !tem_release {
+                    // A posição final conta: sem o PointerMoved dela, um
+                    // arrasto rápido em lote terminaria no último move
+                    // que o egui viu, não onde o dedo soltou.
+                    if !movidos.contains(&pos) {
+                        eventos.push(egui::Event::PointerMoved(pos));
+                        injetados += 1;
+                    }
                     eventos.push(egui::Event::PointerButton {
                         pos,
                         button: egui::PointerButton::Primary,
@@ -324,7 +409,7 @@ mod tests {
             events: vec![toque(egui::TouchPhase::Cancel, 0), egui::Event::PointerGone],
             ..Default::default()
         };
-        assert_eq!(super::normalizar_toque(&mut raw, &mut dedo), 1, "cancelamento ganha o release que faltava");
+        assert_eq!(super::normalizar_toque(&mut raw, &mut dedo), 2, "cancelamento ganha posição final + release");
         assert_eq!(releases(&raw), 1);
         assert_eq!(dedo, None, "ponteiro não fica preso depois do cancelamento");
     }
@@ -335,9 +420,44 @@ mod tests {
         let mut raw = egui::RawInput { events: vec![toque(egui::TouchPhase::Start, 0)], ..Default::default() };
         assert_eq!(super::normalizar_toque(&mut raw, &mut dedo), 2);
         let mut raw = egui::RawInput { events: vec![toque(egui::TouchPhase::End, 0)], ..Default::default() };
-        assert_eq!(super::normalizar_toque(&mut raw, &mut dedo), 1);
+        assert_eq!(super::normalizar_toque(&mut raw, &mut dedo), 2, "posição final + release");
         assert_eq!(releases(&raw), 1);
         assert_eq!(dedo, None);
+    }
+
+    #[test]
+    fn dedo_que_move_sem_pointer_moved_ganha_a_posicao() {
+        // v14: sem PointerMoved no Move, o ponteiro do egui fica no press
+        // e nenhum arrasto anda (slider morto, botão clicando).
+        let mut dedo = Some(egui::TouchId(0));
+        let destino = egui::pos2(442.0, 533.0);
+        let mut raw = egui::RawInput {
+            events: vec![egui::Event::Touch {
+                device_id: egui::TouchDeviceId(1),
+                id: egui::TouchId(0),
+                phase: egui::TouchPhase::Move,
+                pos: destino,
+                force: None,
+            }],
+            ..Default::default()
+        };
+        assert_eq!(super::normalizar_toque(&mut raw, &mut dedo), 1);
+        assert!(raw.events.contains(&egui::Event::PointerMoved(destino)), "move ganha PointerMoved: {:?}", raw.events);
+        // Com o PointerMoved do egui-winit, nada duplica.
+        let mut raw = egui::RawInput {
+            events: vec![
+                egui::Event::Touch {
+                    device_id: egui::TouchDeviceId(1),
+                    id: egui::TouchId(0),
+                    phase: egui::TouchPhase::Move,
+                    pos: destino,
+                    force: None,
+                },
+                egui::Event::PointerMoved(destino),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(super::normalizar_toque(&mut raw, &mut dedo), 0);
     }
 
     #[test]
