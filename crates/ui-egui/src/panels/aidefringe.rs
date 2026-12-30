@@ -30,9 +30,7 @@ pub struct Ui {
 /// with it) and keeps the open photo's coming; while one is being made, asks again for its progress.
 pub fn pump_background(app: &mut LightcraftApp, ctx: &egui::Context, now: f64) {
     if now < app.caches.aidefringe.next_pump {
-        // come back at the deadline even if nothing else asks for a frame
-        ctx.request_repaint_after(std::time::Duration::from_secs_f64(app.caches.aidefringe.next_pump - now));
-        return;
+        return; // v17: ocioso não acorda a UI (era repaint 2x/s pra sempre)
     }
     let Ok(v) = app.session.execute("aiDefringe.pump", &json!({})) else { return };
     let generation = v["generation"].as_u64().unwrap_or(0);
@@ -44,7 +42,7 @@ pub fn pump_background(app: &mut LightcraftApp, ctx: &egui::Context, now: f64) {
         ctx.request_repaint();
     }
     c.status = status;
-    c.next_pump = now + if running { 0.1 } else { 0.5 };
+    c.next_pump = now + if running { 0.1 } else { 5.0 };
     if running {
         ctx.request_repaint_after(std::time::Duration::from_millis(100));
     }

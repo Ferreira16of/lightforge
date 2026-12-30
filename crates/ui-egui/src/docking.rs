@@ -1930,11 +1930,13 @@ fn responsive_workspace(app: &crate::LightcraftApp, ui: &egui::Ui) -> Option<(Wo
                 Some((body.bottom() - sheet_h, titulo)),
             )
         }
-        (None, FormFactor::PhoneLandscape, Some(panel)) => {
+        (None, _, Some(panel)) if crate::mobile_shell::rail_nav(ui.ctx()) => {
+            // v17: celular/tablet/split deitados — painel lateral único
             let width = plan.side_panel_width_dp.unwrap_or(264.0).min(body.width() * 0.42);
             (split(Axis::X, SplitSize::FixedSecond(width), tabs(Panel::Canvas), tabs(panel)), None)
         }
-        (Some(_), _, None) | (None, FormFactor::PhoneLandscape, None) => (tabs(Panel::Canvas), None),
+        (Some(_), _, None) => (tabs(Panel::Canvas), None),
+        (None, _, None) if crate::mobile_shell::rail_nav(ui.ctx()) => (tabs(Panel::Canvas), None),
         _ => return None,
     };
     let layout = Layout::new(Some(root), Vec::new());

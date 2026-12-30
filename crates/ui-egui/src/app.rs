@@ -1294,6 +1294,13 @@ impl LightcraftApp {
     pub(crate) fn background_prep(&mut self, ctx: &egui::Context) {
         // the background build makes previews at Build Standard-Sized Previews' size (#3947)
         self.session.prep.edge = self.ui.settings.standard_build_edge(self.session.loupe_edge) as usize;
+        // v17 liso: no Android o preparo em fundo respeita o teto da
+        // classe do aparelho (fraco 1600px), não os 2560 do desktop —
+        // era um segundo render CPU disputando o A32 com o slider.
+        #[cfg(target_os = "android")]
+        {
+            self.session.prep.edge = self.session.prep.edge.min(1600);
+        }
         // (only an automatic size is rounded up: a chosen limit is built as it is)
         self.session.prep.round_up = self.ui.settings.preview_limit == 0;
         let mode = panels::detail::prep_mode(self);

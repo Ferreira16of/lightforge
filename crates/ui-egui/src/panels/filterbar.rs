@@ -341,19 +341,26 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         || f.film_stock.is_some()
         || f.film_camera.is_some()
         || f.film_lens.is_some();
-    let rows = if two_rows { 2.0 } else { 1.0 } + if film_shown { 1.0 } else { 0.0 };
-    let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), rows * (HEIGHT - 8.0) + 8.0), Sense::hover());
+    // v17: no celular os filtros quebram em 4 linhas de 48dp — antes
+    // Editadas/Originais/Salvar/Limpar nasciam fora da tela (411dp).
+    let movel = crate::mobile_shell::single_panel(ui.ctx());
+    let rows = if movel { 5.0 } else if two_rows { 2.0 } else { 1.0 } + if film_shown { 1.0 } else { 0.0 };
+    let row_h = if movel { 48.0 } else { HEIGHT - 8.0 };
+    let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), rows * row_h + 8.0), Sense::hover());
     ui.painter().rect_filled(bar, 0.0, t.chrome);
     ui.painter().line_segment([bar.left_bottom(), bar.right_bottom()], Stroke::new(1.0, t.divider));
     register(ui, "filterbar", bar);
     let row = |ui: &mut egui::Ui, i: f32| {
-        let r = Rect::from_min_size(bar.min + vec2(16.0, 4.0 + i * (HEIGHT - 8.0)), vec2(bar.width() - 32.0, HEIGHT - 8.0));
+        let r = Rect::from_min_size(bar.min + vec2(16.0, 4.0 + i * row_h), vec2(bar.width() - 32.0, row_h));
         let mut c = ui.new_child(egui::UiBuilder::new().max_rect(r).layout(egui::Layout::left_to_right(egui::Align::Center)));
         c.spacing_mut().item_spacing.x = gap.inline;
         c
     };
     let mut row1 = row(ui, 0.0);
     let mut row2 = row(ui, 1.0);
+    let mut row3 = row(ui, 2.0);
+    let mut row4 = row(ui, 3.0);
+    let mut row5 = row(ui, 4.0);
     // the last row, holding the film pickers
     let mut film_row = row(ui, rows - 1.0);
     let ui = &mut row1;
@@ -454,7 +461,8 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     }
     ui.add_space(gap.section);
 
-    // The media-kind flow uses the SDK; all other filter controls keep their existing paths.
+    // v17: linha 2 do celular = tipo/editadas/cópias
+    let ui: &mut egui::Ui = if movel { &mut row2 } else { ui };
     kind_picker(app, ui);
     let edited_label = match f.edited {
         None => "Edited or not",
@@ -491,7 +499,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     );
 
     // metadata pickers
-    let ui: &mut egui::Ui = if two_rows { &mut row2 } else { &mut row1 };
+    let ui: &mut egui::Ui = if movel { &mut row3 } else if two_rows { &mut row2 } else { &mut row1 };
     for (id, key, all_label, current, values) in [
         ("camera", "camera", "Camera", f.camera.clone(), values.cameras.clone()),
         ("lens", "lens", "Lens", f.lens.clone(), values.lenses.clone()),
@@ -512,6 +520,8 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         picker(app, if film { &mut film_row } else { &mut *ui }, id, &shown, current.is_some(), items);
     }
 
+    // v17: linha 4 do celular = faltando/salvar/limpar/predefinições
+    let ui: &mut egui::Ui = if movel { &mut row4 } else { ui };
     // Missing values are independent of exact camera, lens and keyword filters.
     let mut items = vec![("Any photo".into(), json!({"missing": Value::Null}), f.missing.is_none())];
     items.extend(
@@ -522,10 +532,11 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     let selected = f.missing.as_deref().and_then(|field| lightcraft_catalog::rules::choice_label("missing", field));
     picker(app, ui, "missing", selected.unwrap_or("Missing"), selected.is_some(), items);
 
-    // save / clear
+    // save / clear (v17: linha própria no celular, nada fora da tela)
+    let ui: &mut egui::Ui = if movel { &mut row5 } else { ui };
     ui.add_space(gap.section);
     let filtering = app.session.filter != Default::default();
-    if filter_action(ui, "button:filterSave", "Save as Smart Album…", filtering) {
+    if filter_action(ui, "button:filterSave", if movel { "Save album…" } else { "Save as Smart Album…" }, filtering) {
         let _ = app.run("dialog.newSmartAlbum", json!({}));
     }
     if filter_action(ui, "button:filterClear", "Clear", filtering) {

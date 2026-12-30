@@ -51,7 +51,7 @@ fn centered_reservation(outer_width: f32, child_width: f32, frame: egui::Frame) 
 /// confuse this consumed extent with the Panel's requested presentation width.
 pub(crate) fn shell_extent(ctx: &egui::Context) -> f32 {
     // Paisagem de celular reserva o rail rotulado inteiro.
-    if crate::mobile_shell::phone_landscape(ctx) {
+    if crate::mobile_shell::rail_nav(ctx) {
         return LANDSCAPE_RAIL_W;
     }
     let t = Tokens::get(ctx);
@@ -80,7 +80,7 @@ pub(crate) fn show_in_shell(app: &mut LightcraftApp, ui: &mut egui::Ui, rtl: boo
     }
     // Paisagem de celular: rail rotulado com os mesmos seis destinos
     // da barra inferior — nunca a tira muda de ícones do desktop.
-    if crate::mobile_shell::phone_landscape(ui.ctx()) {
+    if crate::mobile_shell::rail_nav(ui.ctx()) {
         let rect = presentation_rect(ui.max_rect(), LANDSCAPE_RAIL_W, rtl);
         let mut child = ui.new_child(egui::UiBuilder::new().id_salt("lightforge-landscape-rail").max_rect(rect));
         child.set_clip_rect(rect.intersect(ui.ctx().content_rect()));
@@ -287,11 +287,12 @@ pub(crate) const LANDSCAPE_RAIL_W: f32 = 76.0;
 /// sem nome, selecionado em azul solto) não servia de navegação.
 pub(crate) fn show_landscape_rail(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     let t = Tokens::get(ui.ctx());
-    let rect = ui.max_rect();
+    // v17: rail dentro da safe area (paisagem pequena cortava o Mais)
+    let rect = ui.max_rect().intersect(ui.ctx().content_rect());
     ui.painter().rect_filled(rect, 0.0, t.chrome);
     ui.painter().vline(rect.left(), rect.y_range(), egui::Stroke::new(1.0, t.divider));
     crate::widgets::announce_region(ui, egui::accesskit::Role::Toolbar, crate::i18n::tr("Tool strip"));
-    let item_h = (rect.height() / DESTINATIONS.len() as f32).clamp(52.0, 68.0);
+    let item_h = (rect.height() / DESTINATIONS.len() as f32).clamp(48.0, 68.0);
     let top = rect.top() + ((rect.height() - item_h * DESTINATIONS.len() as f32) / 2.0).max(0.0);
     for (i, dest) in DESTINATIONS.iter().enumerate() {
         let item_rect = egui::Rect::from_min_size(
@@ -319,8 +320,11 @@ pub(crate) fn show_more_sheet(app: &mut LightcraftApp, ui: &mut egui::Ui, safe: 
         set_more_open(ui.ctx(), false);
         return;
     }
-    let row_h = 56.0;
-    let rows = MORE_TOOLS.len() as f32 + 3.0;
+    // v17: paisagem/tela curta usa 2 colunas — 9 linhas de 56dp
+    // estouravam a folha e Exportar/Configurações sumiam.
+    let cols = if veil.width() > veil.height() { 2.0 } else { 1.0 };
+    let row_h = 52.0;
+    let rows = ((MORE_TOOLS.len() as f32 + 3.0) / cols).ceil();
     let sheet_h = (52.0 + rows * row_h + 12.0).min(veil.height() - 24.0);
     let sheet = egui::Rect::from_min_max(
         egui::pos2(safe.left(), veil.bottom() - sheet_h),
@@ -347,15 +351,22 @@ pub(crate) fn show_more_sheet(app: &mut LightcraftApp, ui: &mut egui::Ui, safe: 
         set_more_open(ui.ctx(), false);
         return;
     }
-    let mut y = sheet.top() + 52.0;
     let has_photo = app.session.active().is_some();
+    let mut idx = 0.0f32;
+    let pos = |idx: f32| {
+        let col_w = (sheet.width() - 16.0) / cols;
+        egui::Rect::from_min_size(
+            egui::pos2(sheet.left() + 8.0 + (idx % cols) * col_w, sheet.top() + 52.0 + (idx / cols).floor() * row_h),
+            vec2(col_w - 4.0, row_h),
+        )
+    };
     for dest in MORE_TOOLS.iter() {
-        let row = egui::Rect::from_min_size(egui::pos2(sheet.left() + 8.0, y), vec2(sheet.width() - 16.0, row_h));
+        let row = pos(idx);
+        idx += 1.0;
         if more_row(app, ui, &t, dest.icon, crate::i18n::tr(dest.full_label), destination_selected(app, ui.ctx(), dest), destination_enabled(app, dest), row, &format!("more:{}", dest.id)) {
             activate_destination(app, ui, dest);
             return;
         }
-        y += row_h;
     }
     // Exportar / Configurações / Sobre: ações, não painéis.
     let actions: [(&str, Icon, &str, &str, bool); 3] = [
@@ -364,7 +375,8 @@ pub(crate) fn show_more_sheet(app: &mut LightcraftApp, ui: &mut egui::Ui, safe: 
         ("about", Icon::Info, "About", "app.about", true),
     ];
     for (id, icon, label, command, enabled) in actions {
-        let row = egui::Rect::from_min_size(egui::pos2(sheet.left() + 8.0, y), vec2(sheet.width() - 16.0, row_h));
+        let row = pos(idx);
+        idx += 1.0;
         if more_row(app, ui, &t, icon, crate::i18n::tr(label), false, enabled, row, &format!("more:{id}")) {
             set_more_open(ui.ctx(), false);
             if let Err(e) = app.run(command, json!({})) {
@@ -372,7 +384,6 @@ pub(crate) fn show_more_sheet(app: &mut LightcraftApp, ui: &mut egui::Ui, safe: 
             }
             return;
         }
-        y += row_h;
     }
 }
 

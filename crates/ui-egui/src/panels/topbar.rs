@@ -39,7 +39,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     let slot = sheet.then(|| ui.ctx().layer_painter(ui.layer_id()).add(egui::Shape::Noop));
     // Compacto = celular (retrato estreito ou paisagem de celular):
     // mesma superfície do tema original, como o dock e a navegação.
-    let compact = ui.max_rect().width() < 700.0 || crate::mobile_shell::phone_landscape(ui.ctx());
+    let compact = crate::mobile_shell::single_panel(ui.ctx()); // v17: tablet também
     let fill = if sheet { egui::Color32::TRANSPARENT } else { t.chrome };
     // Lightforge: barra mais alta em janela de toque (alvo ≥48dp); no
     // desktop largo, a altura original do tema.

@@ -870,7 +870,7 @@ pub fn pump_background(app: &mut LightcraftApp, ctx: &egui::Context, now: f64) {
         } else if app.caches.faces_active {
             1.0
         } else {
-            0.0
+            5.0 // v17: ocioso não roda comando JSON todo frame
         };
     schedule_scan(app, ctx);
 }

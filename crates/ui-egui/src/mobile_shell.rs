@@ -125,6 +125,15 @@ pub fn phone_landscape(ctx: &egui::Context) -> bool {
     plan_for(ctx).form_factor == FormFactor::PhoneLandscape
 }
 
+/// Paisagem com rail rotulado + painel lateral: celular deitado,
+/// tablet deitado e janela dividida deitada (v17 — tablet/split
+/// caíam no docking desktop com tira muda de ícones).
+pub fn rail_nav(ctx: &egui::Context) -> bool {
+    let plan = plan_for(ctx);
+    plan.form_factor == FormFactor::PhoneLandscape
+        || (plan.side_panel_width_dp.is_some() && plan.width_dp <= 1400.0)
+}
+
 /// Altura da barra superior em janela de toque (celular/tablet ou janela
 /// estreita): a do plano, nunca abaixo do alvo de toque de 48dp. `None` no
 /// desktop largo, onde vale a altura original do tema.
@@ -137,7 +146,7 @@ pub fn top_bar_height(ctx: &egui::Context) -> Option<f32> {
 /// (folha inferior ou lateral estreita), em vez das colunas do desktop.
 pub fn single_panel(ctx: &egui::Context) -> bool {
     let plan = plan_for(ctx);
-    plan.bottom_sheet.is_some() || plan.form_factor == FormFactor::PhoneLandscape
+    plan.bottom_sheet.is_some() || rail_nav(ctx)
 }
 
 /// Avaliar imagem saiu do Lightforge (Anthony, 2026-12-30: "tira qlqr

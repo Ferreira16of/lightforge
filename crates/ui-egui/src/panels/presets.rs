@@ -102,13 +102,15 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         ui.spacing_mut().item_spacing.y = 0.0;
         let mobile = crate::mobile_shell::single_panel(ui.ctx());
         let (hr, _) = ui.allocate_exact_size(vec2(ui.available_width(), if mobile { 52.0 } else { 46.0 }), Sense::hover());
-        ui.painter().text(
-            pos2(hr.left() + 24.0, hr.center().y + 2.0),
-            Align2::LEFT_CENTER,
-            crate::i18n::tr("Presets"),
-            Tokens::role(ui, TypeRole::Heading),
-            t.text,
-        );
+        if !mobile {
+            ui.painter().text(
+                pos2(hr.left() + 24.0, hr.center().y + 2.0),
+                Align2::LEFT_CENTER,
+                crate::i18n::tr("Presets"),
+                Tokens::role(ui, TypeRole::Heading),
+                t.text,
+            );
+        }
         let mut hdr = ui.new_child(
             egui::UiBuilder::new()
                 .max_rect(Rect::from_min_max(pos2(hr.right() - if mobile { 104.0 } else { 80.0 }, hr.top()), hr.right_bottom()))
@@ -169,6 +171,8 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
                             app.ui.preset_thumbs = !app.ui.preset_thumbs;
                         }
                     }
+                    #[cfg(not(target_os = "android"))]
+                    {
                     Divider::horizontal().show(ui);
                     let import = MenuItem::new(crate::i18n::tr_ctx(crate::i18n::DEVELOP_PRESETS_CONTEXT, "Import Presets…"))
                         .id_salt("preset-options-import")
@@ -190,6 +194,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
                         if export.ran {
                             let _ = app.run("file.exportPresets", json!({}));
                         }
+                    }
                     }
                     Divider::horizontal().show(ui);
                     let new_group = MenuItem::new(crate::i18n::tr("New Group…")).id_salt("preset-options-new-group").show(ui);
@@ -299,7 +304,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
                 // the Favorites section opens and closes apart from a user group named "Favorites"
                 let open_id = egui::Id::unique(("preset-group", favorites, &g));
                 let open: bool = ui.data(|d| d.get_temp(open_id)).unwrap_or(true);
-                let (_, r) = ui.allocate_space(vec2(ui.available_width(), if mobile { 44.0 } else { 32.0 }));
+                let (_, r) = ui.allocate_space(vec2(ui.available_width(), if mobile { 48.0 } else { 32.0 }));
                 let shown = sdk::group_row(ui, r, favorites, &g, crate::i18n::builtin_label(&g, builtin), open, grp.pinned);
                 let resp = shown.response;
                 // outside the `presetGroup:` ids, which a user group of any name can take

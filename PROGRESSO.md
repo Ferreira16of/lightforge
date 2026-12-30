@@ -418,3 +418,23 @@ Código: `lightcraft/` (clone raso, commit `d7516bd`).
   de download, nunca muse.ai/anexo (ferramentas/publicar_release.py).
   NÃO provado no Galaxy A32 nem em lab nesta rodada — aprovação é
   do Anthony no aparelho dele; segue 8/10.
+- v17 GERADA 2026-12-30: auditoria completa (cada página/botão) +
+  matriz celular pequeno/grande retrato+paisagem e tablet
+  retrato+paisagem. Liso: toast persistente não redesenha 33x/s,
+  pumps ociosos (defringe/faces/focus) 5s sem acordar UI, preparo
+  de previews capado 1600px no Android, log de toque sem alocação.
+  Filtros em 5 linhas no celular (nada fora da tela), folha Mais
+  2 colunas em paisagem, tablet retrato/paisagem com nav/rail
+  rotulados (não cai mais no desktop), topbar compacta no tablet,
+  Configurações sem abas vazias (Exibição/Integrações/Slideshow/
+  Mapa fora no Android), Estilos sem importar/exportar preset
+  morto e sem título duplicado, máscara olho/lixeira 48dp,
+  pt-BR nos vazamentos. Testes lightforge 17/17, prints-v17/
+  48 prints (8 telas x 6 tamanhos) conferidos. APK
+  lightforge-v17.apk 28.019.467 bytes code17 mesma chave
+  7381a2dc...c195 vs v16, zipalign -P16, ponte JNI OK,
+  SHA256 ff6d4192...1358. Release GitHub com asset + link direto.
+  NÃO provado no A32/lab — segue 8/10. Pendente conhecido:
+  exportar renderizado p/ galeria/compartilhar (hoje cartão usa
+  original da última importada), menu de contexto só por toque
+  longo ausente em presets/versões.

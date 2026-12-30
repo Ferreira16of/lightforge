@@ -532,36 +532,22 @@ pub fn plan(width_dp: f32, height_dp: f32) -> LayoutPlan {
             scopes_position = ScopesPosition::OverlayPhotoCorner;
         }
         FormFactor::TabletPortrait => {
+            // v17: tablet retrato é toque em qualquer largura — nav
+            // inferior rotulada + folha larga. Antes >=720dp caía no
+            // docking desktop (tira muda, avaliar de volta, sem dock).
             margin_dp = 20.0;
             top_bar_height_dp = 56.0;
-            if w >= TABLET_PORTRAIT_PANEL_MIN_WIDTH_DP {
-                // Largo o bastante: painel lateral fixo (recolhível) e
-                // scopes no topo dele. Rail só no tablet bem largo, para
-                // não espremer a foto entre rail e painel.
-                side_panel_width_dp = Some(TABLET_PORTRAIT_PANEL_WIDTH_DP);
-                side_panel_collapsible = true;
-                if w >= RAIL_MIN_WIDTH_DP {
-                    rail_visible = true;
-                    rail_width_dp = RAIL_WIDTH_DP;
-                }
-                filmstrip_height_dp = FILMSTRIP_HEIGHT_DP;
-                scopes_allowed = true;
-                scopes_position = ScopesPosition::SidePanelTop;
-            } else {
-                // Tablet retrato estreito (600–719dp): bottom sheet largo +
-                // navegação inferior, como um celular grande com respiro.
-                bottom_nav_visible = true;
-                bottom_nav_height_dp = BOTTOM_NAV_HEIGHT_DP;
-                bottom_sheet = Some(BottomSheetPlan {
-                    peek_fraction: TABLET_SHEET_PEEK_FRACTION,
-                    half_fraction: TABLET_SHEET_HALF_FRACTION,
-                    expanded_fraction: TABLET_SHEET_EXPANDED_FRACTION,
-                    initial_state: SheetState::Peek,
-                });
-                filmstrip_height_dp = FILMSTRIP_COMPACT_HEIGHT_DP;
-                scopes_allowed = true;
-                scopes_position = ScopesPosition::BottomSheetTop;
-            }
+            bottom_nav_visible = true;
+            bottom_nav_height_dp = BOTTOM_NAV_HEIGHT_DP;
+            bottom_sheet = Some(BottomSheetPlan {
+                peek_fraction: TABLET_SHEET_PEEK_FRACTION,
+                half_fraction: TABLET_SHEET_HALF_FRACTION,
+                expanded_fraction: TABLET_SHEET_EXPANDED_FRACTION,
+                initial_state: SheetState::Peek,
+            });
+            filmstrip_height_dp = FILMSTRIP_COMPACT_HEIGHT_DP;
+            scopes_allowed = true;
+            scopes_position = ScopesPosition::BottomSheetTop;
         }
         FormFactor::TabletLandscape => {
             // Foto + rail rotulado + painel, scopes opcionais no topo do
@@ -572,10 +558,10 @@ pub fn plan(width_dp: f32, height_dp: f32) -> LayoutPlan {
             top_bar_height_dp = 56.0;
             side_panel_width_dp = Some(TABLET_PANEL_WIDTH_DP);
             side_panel_collapsible = true;
-            if w >= RAIL_MIN_WIDTH_DP {
-                rail_visible = true;
-                rail_width_dp = RAIL_WIDTH_DP;
-            }
+            // v17: rail rotulado sempre no tablet paisagem (sem ele
+            // voltava a tira muda do desktop).
+            rail_visible = true;
+            rail_width_dp = RAIL_WIDTH_DP;
             // Filmstrip fixa só com altura de sobra; em janela baixa ela
             // mora no painel.
             if h >= 640.0 {

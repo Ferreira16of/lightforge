@@ -490,10 +490,10 @@ fn mask_row(
             ui.new_child(egui::UiBuilder::new().max_rect(r.shrink2(vec2(4.0, 0.0))).layout(egui::Layout::right_to_left(egui::Align::Center)));
         buttons.spacing_mut().item_spacing.x = gap.tight;
         more = Some(text_button_quiet(&mut buttons, &format!("maskMenu:{}", m.id), "…", false).on_hover_text(crate::i18n::tr("Mask options")));
-        if icon_button(&mut buttons, "maskDelete", Icon::Trash, vec2(26.0, 24.0), false, true, "Delete mask").clicked() {
+        if icon_button(&mut buttons, "maskDelete", Icon::Trash, vec2(48.0, 48.0), false, true, "Delete mask").clicked() {
             delete_mask(app, None);
         }
-        let (_, eye) = buttons.allocate_space(vec2(22.0, 22.0));
+        let (_, eye) = buttons.allocate_space(vec2(48.0, 48.0));
         mask_eye(app, &mut buttons, m, eye);
         name_right = buttons.min_rect().left() - 4.0;
     } else if ui.rect_contains_pointer(r) || !m.visible {

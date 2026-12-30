@@ -471,7 +471,8 @@ impl eframe::App for LightforgeApp {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         let injetados =
             lightcraft_ui_egui::mobile_shell::normalizar_toque(raw, &mut self.dedo_primario);
-        let toque: Vec<String> = raw
+        // v17: sem orçamento de log, nem monta as strings (arrasto liso)
+        let toque: Vec<String> = if self.toque_log_restante == 0 { Vec::new() } else { raw
             .events
             .iter()
             .filter_map(|evento| match evento {
@@ -487,7 +488,7 @@ impl eframe::App for LightforgeApp {
                 egui::Event::PointerGone => Some("PointerGone".to_string()),
                 _ => None,
             })
-            .collect();
+            .collect() };
         if !toque.is_empty() && self.toque_log_restante > 0 {
             self.toque_log_restante -= 1;
             let tela = ctx.content_rect();

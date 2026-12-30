@@ -219,7 +219,11 @@ pub fn toast(app: &mut LightcraftApp, ctx: &egui::Context) {
         app.ui.metadata_failed_toast = None;
         return;
     }
-    ctx.request_repaint_after(std::time::Duration::from_millis(TOAST_REPAINT_MS));
+    // v17 liso: aviso persistente no celular não pede repaint (era
+    // redraw completo 33x/s competindo com slider/scroll no A32).
+    if !persistent {
+        ctx.request_repaint_after(std::time::Duration::from_millis(TOAST_REPAINT_MS));
+    }
 }
 
 fn toast_layer() -> egui::LayerId {

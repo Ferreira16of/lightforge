@@ -19,5 +19,7 @@ pub fn pump(app: &mut LightcraftApp, ctx: &egui::Context, now: f64) {
     if v["active"] == true {
         app.caches.focus_next_pump = now + BUSY_SECS;
         ctx.request_repaint_after(std::time::Duration::from_secs_f64(BUSY_SECS));
+    } else {
+        app.caches.focus_next_pump = now + 5.0; // v17: ocioso não roda todo frame
     }
 }

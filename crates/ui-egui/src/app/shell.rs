@@ -201,7 +201,7 @@ pub(super) fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     // (retrato) nem o rail (paisagem reserva a largura dele).
     if crate::mobile_shell::single_panel(ui.ctx()) {
         let reserve = nav_h + dock_h;
-        let sheet_safe = if crate::mobile_shell::phone_landscape(ui.ctx()) {
+        let sheet_safe = if crate::mobile_shell::rail_nav(ui.ctx()) {
             egui::Rect::from_min_max(safe.min, egui::pos2(safe.right() - crate::panels::strip::LANDSCAPE_RAIL_W, safe.bottom()))
         } else {
             safe
