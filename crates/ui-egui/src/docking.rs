@@ -1831,26 +1831,287 @@ pub(crate) fn set_sheet_state(ctx: &egui::Context, state: crate::mobile_layout::
     ctx.request_repaint();
 }
 
-/// Um passo da folha: `+1` expande (espiada → metade → expandida),
-/// `-1` recolhe. Nas pontas fica onde está.
-fn step_sheet_state(ctx: &egui::Context, passo: i32) {
+// ---------------------------------------------------------------------------
+// Folha contínua (v19): a altura segue o dedo 1:1 e encaixa animada.
+//
+// Causa do "arrastar e expandir tá PÉSSIMO" (A32, v15–v18): a folha só
+// tinha 3 alturas discretas e o gesto era um passo a cada 28dp de dedo —
+// entre um passo e outro a folha NÃO se mexia, e no passo ela PULAVA
+// ~200dp de uma vez (espiada→metade→expandida), sem animação. No dedo
+// isso lê como travado e depois teleportando, por mais que o gesto
+// "funcione" no teste. Agora:
+// - arrastando, altura = altura inicial − dy do dedo, no MESMO frame
+//   (o gesto é processado em `responsive_workspace`, antes do layout,
+//   não depois na barra — processar depois custava um frame de atraso);
+// - soltou, encaixa (snap) animado com ease-out no estado que a posição
+//   + velocidade do dedo mandam: arremesso pra cima/baixo vai pro
+//   próximo estado, soltar devagar vai pro estado mais perto;
+// - botão Expandir/Recolher é alvo próprio (144×48dp) e também anima,
+//   em vez de teleportar; toque na alça idem;
+// - lote único press+moves+release num frame só (aparelho lento)
+//   continua funcionando: os eventos são processados na ordem, e um
+//   arremesso dentro do lote conta pela distância percorrida.
+// ---------------------------------------------------------------------------
+
+/// Âncoras da folha neste frame: (espiada, metade, expandida), alturas
+/// TOTAIS (barra incluída), já presas ao corpo e em ordem crescente.
+type SheetAnchors = (f32, f32, f32);
+
+fn sheet_height_key() -> egui::Id {
+    egui::Id::unique("lightforge-sheet-height")
+}
+fn sheet_anim_key() -> egui::Id {
+    egui::Id::unique("lightforge-sheet-anim")
+}
+fn sheet_anchors_key() -> egui::Id {
+    egui::Id::unique("lightforge-sheet-anchors")
+}
+fn sheet_drag_key() -> egui::Id {
+    egui::Id::unique("lightforge-sheet-drag")
+}
+fn sheet_gesture_frame_key() -> egui::Id {
+    egui::Id::unique("lightforge-sheet-gesture-frame")
+}
+fn sheet_last_drag_key() -> egui::Id {
+    egui::Id::unique("lightforge-sheet-last-drag")
+}
+
+fn sheet_anchor(anchors: SheetAnchors, state: crate::mobile_layout::SheetState) -> f32 {
     use crate::mobile_layout::SheetState;
-    let atual = match sheet_state(ctx) {
-        SheetState::Peek => 0,
-        SheetState::Half => 1,
-        SheetState::Expanded => 2,
-    };
-    let proximo = (atual + passo).clamp(0, 2);
-    if proximo != atual {
-        set_sheet_state(
-            ctx,
-            match proximo {
-                0 => SheetState::Peek,
-                2 => SheetState::Expanded,
-                _ => SheetState::Half,
-            },
-        );
+    match state {
+        SheetState::Peek => anchors.0,
+        SheetState::Half => anchors.1,
+        SheetState::Expanded => anchors.2,
     }
+}
+
+/// A folha está se mexendo (dedo arrastando ou snap animando)? Quem
+/// desenha a foto usa isso pra segurar o tamanho do render durante o
+/// gesto (`SizeHold`, como no pinch): sem segurar, cada frame do
+/// arrasto mudava a altura do canvas e pedia um render novo da foto —
+/// CPU disputando com o próprio gesto no aparelho fraco.
+pub(crate) fn sheet_moving(ctx: &egui::Context) -> bool {
+    ctx.data(|d| {
+        d.get_temp::<(f32, f32, f32, f64, f32, bool, f64)>(sheet_drag_key()).is_some()
+            || d.get_temp::<(f32, f32, f64, f64)>(sheet_anim_key()).is_some()
+    })
+}
+
+/// Pra onde a folha encaixa ao soltar: arremesso (velocidade do dedo,
+/// dp/s; negativo = pra cima) manda pro próximo estado na direção dele;
+/// soltar devagar encaixa no estado mais perto da altura atual.
+fn snap_sheet(height: f32, velocity_y: f32, anchors: SheetAnchors) -> (crate::mobile_layout::SheetState, f32) {
+    use crate::mobile_layout::SheetState;
+    let states = [(SheetState::Peek, anchors.0), (SheetState::Half, anchors.1), (SheetState::Expanded, anchors.2)];
+    if velocity_y < -450.0 {
+        // Arremesso pra cima: próximo estado acima da altura atual.
+        return states.iter().copied().find(|(_, h)| *h > height + 4.0).unwrap_or(states[2]);
+    }
+    if velocity_y > 450.0 {
+        return states.iter().rev().copied().find(|(_, h)| *h < height - 4.0).unwrap_or(states[0]);
+    }
+    states
+        .iter()
+        .copied()
+        .min_by(|a, b| (a.1 - height).abs().total_cmp(&(b.1 - height).abs()))
+        .unwrap_or(states[1])
+}
+
+/// Começa o snap animado de `from` até o estado alvo. O estado gravado
+/// já é o alvo (rótulo do botão certo durante a animação); a altura
+/// exibida interpola até chegar e aí o override some.
+fn start_sheet_anim(ctx: &egui::Context, from: f32, target: crate::mobile_layout::SheetState, anchors: SheetAnchors, now: f64) {
+    let to = sheet_anchor(anchors, target);
+    set_sheet_state(ctx, target);
+    let dist = (to - from).abs();
+    if crate::motion::reduced(ctx) || dist < 0.5 {
+        ctx.data_mut(|d| {
+            d.remove::<(f32, f32, f64, f64)>(sheet_anim_key());
+            d.remove::<f32>(sheet_height_key());
+        });
+        return;
+    }
+    // Curta e com ease-out: rápida no começo (responde ao soltar),
+    // pousando macia no estado. Distância maior, um pouco mais de tempo.
+    let dur = f64::from((0.16 + dist / 2400.0).clamp(0.16, 0.32));
+    ctx.data_mut(|d| {
+        d.insert_temp(sheet_anim_key(), (from, to, now, dur));
+        d.insert_temp(sheet_height_key(), from);
+    });
+    ctx.request_repaint();
+}
+
+/// Altura exibida da folha agora: animação em curso interpola, arrasto
+/// em curso manda o override, parado é a âncora do estado. Animação que
+/// terminou limpa o override (ocioso não redesenha: sem animação, sem
+/// request_repaint daqui).
+fn current_sheet_height(ctx: &egui::Context, anchors: SheetAnchors, state: crate::mobile_layout::SheetState, now: f64) -> f32 {
+    if let Some((from, to, start, dur)) = ctx.data(|d| d.get_temp::<(f32, f32, f64, f64)>(sheet_anim_key())) {
+        let t = if dur > 0.0 { ((now - start) / dur).clamp(0.0, 1.0) } else { 1.0 };
+        if t >= 1.0 {
+            ctx.data_mut(|d| {
+                d.remove::<(f32, f32, f64, f64)>(sheet_anim_key());
+                d.remove::<f32>(sheet_height_key());
+            });
+            return sheet_anchor(anchors, state);
+        }
+        ctx.request_repaint();
+        let eased = 1.0 - (1.0 - t).powi(3);
+        return (from + (to - from) * eased as f32).clamp(anchors.0, anchors.2);
+    }
+    if let Some(h) = ctx.data(|d| d.get_temp::<f32>(sheet_height_key())) {
+        return h.clamp(anchors.0, anchors.2);
+    }
+    sheet_anchor(anchors, state)
+}
+
+/// Retângulo do botão Expandir/Recolher dentro da barra (alvo próprio,
+/// 144×48dp — dedo impreciso acerta sem mirar).
+fn sheet_button_rect(bar: egui::Rect) -> egui::Rect {
+    egui::Rect::from_min_size(egui::pos2(bar.right() - 12.0 - 144.0, bar.top()), egui::vec2(144.0, SHEET_HANDLE_H))
+}
+
+/// Processa o gesto da folha a partir dos eventos do dedo deste frame,
+/// ANTES do layout: a altura devolvida já é a deste frame, seguindo o
+/// dedo 1:1 (altura inicial − dy), sem passo e sem atraso de um frame.
+/// Press fora da barra (ou no botão) não começa gesto; a barra fica em
+/// camada Foreground e o corpo do painel recua abaixo dela, então a
+/// rolagem do painel não rouba o dedo que pousou na alça.
+fn process_sheet_gesture(
+    ctx: &egui::Context,
+    body: egui::Rect,
+    anchors: SheetAnchors,
+    current: f32,
+    state: crate::mobile_layout::SheetState,
+) -> f32 {
+    use crate::mobile_layout::SheetState;
+    // Um frame pode ter mais de uma passada (descarte/retry do egui) com
+    // os MESMOS eventos: processar duas vezes dobraria o dy.
+    let frame = ctx.cumulative_frame_nr();
+    if ctx.data(|d| d.get_temp::<u64>(sheet_gesture_frame_key())) == Some(frame) {
+        return current;
+    }
+    ctx.data_mut(|d| d.insert_temp(sheet_gesture_frame_key(), frame));
+
+    let bar = egui::Rect::from_min_size(egui::pos2(body.left(), body.bottom() - current), egui::vec2(body.width(), SHEET_HANDLE_H));
+    let button = sheet_button_rect(bar);
+    // Só os eventos que importam, sem clonar a lista inteira do frame
+    // (alocação por frame no caminho do gesto).
+    #[derive(Clone, Copy)]
+    enum Ev {
+        Press(egui::Pos2),
+        Move(egui::Pos2),
+        Release(egui::Pos2),
+        Cancel,
+    }
+    let (now, events): (f64, Vec<Ev>) = ctx.input(|i| {
+        (
+            i.time,
+            i.events
+                .iter()
+                .filter_map(|e| match e {
+                    egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, .. } => Some(Ev::Press(*pos)),
+                    egui::Event::PointerMoved(pos) => Some(Ev::Move(*pos)),
+                    egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: false, .. } => Some(Ev::Release(*pos)),
+                    egui::Event::Touch { phase: egui::TouchPhase::Cancel, .. } => Some(Ev::Cancel),
+                    _ => None,
+                })
+                .collect(),
+        )
+    });
+    // (y onde pousou, altura inicial, último y, último t, velocidade y,
+    // moveu de verdade, t onde pousou)
+    type Gesture = (f32, f32, f32, f64, f32, bool, f64);
+    let mut gesture: Option<Gesture> = ctx.data(|d| d.get_temp::<Gesture>(sheet_drag_key()));
+    let mut height = current;
+    for ev in events {
+        match ev {
+            Ev::Press(pos) if bar.contains(pos) && !button.contains(pos) => {
+                // Pegar a folha no meio do snap: para onde está, sem pulo.
+                ctx.data_mut(|d| {
+                    d.remove::<(f32, f32, f64, f64)>(sheet_anim_key());
+                    d.insert_temp(sheet_height_key(), height);
+                });
+                gesture = Some((pos.y, height, pos.y, now, 0.0, false, now));
+            }
+            Ev::Move(pos) => {
+                if let Some((origin, start_h, last_y, last_t, vel, moved, start_t)) = gesture {
+                    let dy = pos.y - origin;
+                    height = (start_h - dy).clamp(anchors.0, anchors.2);
+                    let dt = now - last_t;
+                    let vel = if dt > 0.001 {
+                        let inst = ((pos.y - last_y) / dt as f32).clamp(-4000.0, 4000.0);
+                        if vel == 0.0 { inst } else { vel * 0.65 + inst * 0.35 }
+                    } else {
+                        vel
+                    };
+                    gesture = Some((origin, start_h, pos.y, now, vel, moved || dy.abs() > 10.0, start_t));
+                    ctx.data_mut(|d| d.insert_temp(sheet_height_key(), height));
+                    ctx.request_repaint();
+                }
+            }
+            Ev::Release(pos) => {
+                if let Some((origin, start_h, _, _, vel, moved, start_t)) = gesture.take() {
+                    let dy = pos.y - origin;
+                    height = (start_h - dy).clamp(anchors.0, anchors.2);
+                    if !moved && dy.abs() <= 10.0 {
+                        // Toque na alça: alterna expandida/metade, animado.
+                        // O dy do release também conta: em lote único os
+                        // moves podem vir coalescidos e só o release diz
+                        // quanto o dedo andou. Toque logo depois de um
+                        // arrasto NÃO alterna: é o clique sintético que o
+                        // framework repete do gesto que acabou de soltar
+                        // (press+release sem move no frame seguinte) —
+                        // sem esta guarda, soltar um lote curto expandia
+                        // a folha sozinho. Nesse caso só retoma o snap
+                        // pro estado que já era o alvo.
+                        let ultimo_arrasto = ctx.data(|d| d.get_temp::<f64>(sheet_last_drag_key())).unwrap_or(f64::NEG_INFINITY);
+                        let target = if now - ultimo_arrasto < 0.4 {
+                            state
+                        } else if state == SheetState::Expanded {
+                            SheetState::Half
+                        } else {
+                            SheetState::Expanded
+                        };
+                        start_sheet_anim(ctx, height, target, anchors, now);
+                    } else {
+                        ctx.data_mut(|d| d.insert_temp(sheet_last_drag_key(), now));
+                        // Lote único (press+release no mesmo frame): sem
+                        // dt pra medir velocidade, a distância percorrida
+                        // diz se foi arremesso.
+                        // Deslocamento total pequeno não é arremesso,
+                        // mesmo que a velocidade instantânea pareça alta:
+                        // em lote único o framework pode entregar press
+                        // num frame e move+release no seguinte, e 20dp
+                        // num frame viram "1200dp/s" falsos.
+                        let vel = if dy.abs() < 48.0 {
+                            0.0
+                        } else if now - start_t < 0.02 {
+                            dy / 0.06
+                        } else {
+                            vel
+                        };
+                        let (target, _) = snap_sheet(height, vel, anchors);
+                        start_sheet_anim(ctx, height, target, anchors, now);
+                    }
+                }
+            }
+            Ev::Cancel => {
+                if gesture.take().is_some() {
+                    let (target, _) = snap_sheet(height, 0.0, anchors);
+                    start_sheet_anim(ctx, height, target, anchors, now);
+                }
+            }
+            Ev::Press(_) => {}
+        }
+    }
+    ctx.data_mut(|d| match gesture {
+        Some(g) => {
+            d.insert_temp(sheet_drag_key(), g);
+        }
+        None => d.remove::<Gesture>(sheet_drag_key()),
+    });
+    height
 }
 
 /// O workspace desenhado na janela estreita, ou `None` no arranjo normal.
@@ -1879,7 +2140,6 @@ fn responsive_workspace(app: &crate::LightcraftApp, ui: &egui::Ui) -> Option<(Wo
             } else {
                 sheet_state(ui.ctx())
             };
-            let wanted = sheet.height_dp(state, plan.height_dp);
             // Foto dominante: na metade (estado padrão) a folha fica
             // em no máximo 44% do corpo — a foto manda e os ajustes
             // rolam dentro da folha. Expandida é escolha explícita
@@ -1891,21 +2151,41 @@ fn responsive_workspace(app: &crate::LightcraftApp, ui: &egui::Ui) -> Option<(Wo
                 && matches!(app.ui.view, crate::state::ViewMode::Detail);
             let recortar = app.ui.right == crate::state::RightPanel::Crop
                 && matches!(app.ui.view, crate::state::ViewMode::Detail);
-            let max_sheet = match state {
-                crate::mobile_layout::SheetState::Expanded => (body.height() - 160.0).max(body.height() * 0.6),
-                // Espiada é só a barra + o começo da lista: a grade/foto manda.
-                crate::mobile_layout::SheetState::Peek => 84.0,
-                _ if editor => body.height() * 0.27,
-                // Recortar: chips + Aplicar/Cancelar fixos + endireitar,
-                // foto ainda dominante (v15).
-                _ if recortar => body.height() * 0.40,
-                _ => body.height() * 0.44,
+            // Âncoras dos 3 estados (v19): o arrasto anda contínuo
+            // entre elas e o snap pousa numa delas.
+            let anchor = |st: crate::mobile_layout::SheetState| {
+                let wanted = sheet.height_dp(st, plan.height_dp);
+                let max_sheet = match st {
+                    crate::mobile_layout::SheetState::Expanded => (body.height() - 160.0).max(body.height() * 0.6),
+                    // Espiada é só a barra + o começo da lista: a grade/foto manda.
+                    crate::mobile_layout::SheetState::Peek => 84.0,
+                    _ if editor => body.height() * 0.27,
+                    // Recortar: chips + Aplicar/Cancelar fixos + endireitar,
+                    // foto ainda dominante (v15).
+                    _ if recortar => body.height() * 0.40,
+                    _ => body.height() * 0.44,
+                };
+                // A barra da folha (alça + Expandir/Recolher) mora dentro
+                // da altura dela: conteúdo = teto acima, barra por cima
+                // disso, sem cobrir chip nem slider (v15).
+                (wanted.min(max_sheet) + SHEET_HANDLE_H)
+                    .clamp(64.0 + SHEET_HANDLE_H, (body.height() - 120.0).max(64.0 + SHEET_HANDLE_H))
             };
-            // A barra da folha (alça + Expandir/Recolher) mora dentro
-            // da altura dela: conteúdo = teto acima, barra por cima
-            // disso, sem cobrir chip nem slider (v15).
-            let sheet_h = (wanted.min(max_sheet) + SHEET_HANDLE_H)
-                .clamp(64.0 + SHEET_HANDLE_H, (body.height() - 120.0).max(64.0 + SHEET_HANDLE_H));
+            use crate::mobile_layout::SheetState as St;
+            let peek = anchor(St::Peek);
+            let half = anchor(St::Half).max(peek);
+            let expanded = anchor(St::Expanded).max(half);
+            let anchors: SheetAnchors = (peek, half, expanded);
+            ui.ctx().data_mut(|d| d.insert_temp(sheet_anchors_key(), anchors));
+            // Gesto ANTES do layout: a folha deste frame já está onde o
+            // dedo está (1:1, sem passo de 28dp nem atraso de frame).
+            let now = ui.input(|i| i.time);
+            let current = current_sheet_height(ui.ctx(), anchors, state, now);
+            let sheet_h = if ui.is_sizing_pass() {
+                current
+            } else {
+                process_sheet_gesture(ui.ctx(), body, anchors, current, state)
+            };
             let titulo = match panel {
                 Panel::Library => "Library",
                 Panel::Presets => "Presets",
@@ -1962,9 +2242,9 @@ fn responsive_workspace(app: &crate::LightcraftApp, ui: &egui::Ui) -> Option<(Wo
 /// `Sense::click()` — arrastar não fazia NADA, e o toque tinha que
 /// acertar 32dp de altura sem nenhum rótulo dizendo o que ela fazia.
 /// Agora os dois caminhos funcionam: arrastar a faixa na vertical
-/// (dedo impreciso, diagonal inclusive — só o dy acumulado conta,
-/// limiar de 28dp por passo) sobe/desce um estado, e o botão nomeado
-/// expande/recolhe num toque. A faixa tem altura reservada dentro da
+/// segue o dedo 1:1 (v19, ver `process_sheet_gesture`) e encaixa
+/// animado ao soltar; o botão nomeado expande/recolhe num toque,
+/// também animado. A faixa tem altura reservada dentro da
 /// folha (ver `responsive_workspace` + o recuo em `Content::body`),
 /// então ela nunca cobre chip, slider nem estrela.
 fn sheet_handle(ui: &mut egui::Ui, sheet_top: f32, titulo: &str) {
@@ -1984,11 +2264,17 @@ fn sheet_handle(ui: &mut egui::Ui, sheet_top: f32, titulo: &str) {
 fn sheet_handle_barra(ui: &mut egui::Ui, rect: egui::Rect, titulo: &str) {
     use crate::mobile_layout::SheetState;
     let t = crate::theme::Tokens::get(ui.ctx());
+    // A barra inteira sente o dedo (o gesto em si é processado antes do
+    // layout, em `process_sheet_gesture`); o botão é alvo PRÓPRIO por
+    // cima dela, pra toque no botão não virar arrasto e vice-versa.
     let response = ui.interact(rect, egui::Id::unique("lightforge-sheet-handle"), egui::Sense::click_and_drag());
     crate::widgets::register_response("sheet:handle", rect, &response);
+    let botao = sheet_button_rect(rect);
+    let botao_resp = ui.interact(botao, egui::Id::unique("lightforge-sheet-expand"), egui::Sense::click());
+    crate::widgets::register_response("sheet:expand", botao, &botao_resp);
     let expandida = sheet_state(ui.ctx()) == SheetState::Expanded;
     let rotulo_botao = crate::i18n::tr(if expandida { "Collapse" } else { "Expand" });
-    response.widget_info(|| {
+    botao_resp.widget_info(|| {
         egui::WidgetInfo::labeled(
             egui::accesskit::Role::Button,
             true,
@@ -2003,8 +2289,9 @@ fn sheet_handle_barra(ui: &mut egui::Ui, rect: egui::Rect, titulo: &str) {
     // Alça central grande + a palavra "Arraste" embaixo dela: a
     // barrinha muda era o "esse ngc eu nn sei" do Anthony (v15) —
     // agora ela diz o que faz, sem depender de adivinhar o gesto.
+    let arrastando = ui.data(|d| d.get_temp::<(f32, f32, f32, f64, f32, bool, f64)>(sheet_drag_key())).is_some();
     let pill = egui::Rect::from_center_size(egui::pos2(rect.center().x - 8.0, rect.top() + 14.0), egui::vec2(64.0, 8.0));
-    painter.rect_filled(pill, 4.0, if response.dragged() || response.is_pointer_button_down_on() { t.accent } else { t.icon });
+    painter.rect_filled(pill, 4.0, if arrastando || response.is_pointer_button_down_on() { t.accent } else { t.icon });
     painter.text(
         egui::pos2(rect.center().x - 8.0, rect.top() + 34.0),
         egui::Align2::CENTER_CENTER,
@@ -2020,17 +2307,12 @@ fn sheet_handle_barra(ui: &mut egui::Ui, rect: egui::Rect, titulo: &str) {
         t.semibold(15.0),
         t.text,
     );
-    // Botão nomeado à direita: Expandir ⌃ / Recolher ⌄, alvo cheio.
-    let botao_w = 132.0;
-    let botao = egui::Rect::from_min_size(
-        egui::pos2(rect.right() - 12.0 - botao_w, rect.top()),
-        egui::vec2(botao_w, SHEET_HANDLE_H),
-    );
-    crate::widgets::register_response("sheet:expand", botao, &response);
-    let fill = if response.is_pointer_button_down_on() { t.accent } else { t.button };
+    // Botão nomeado à direita: Expandir ⌃ / Recolher ⌄, 144×48dp.
+    let pressionado = botao_resp.is_pointer_button_down_on();
+    let fill = if pressionado { t.accent } else { t.button };
     painter.rect_filled(botao, 12.0, fill);
     painter.rect_stroke(botao, 12.0, egui::Stroke::new(1.0, t.button_border), egui::StrokeKind::Inside);
-    let ink = if response.is_pointer_button_down_on() { t.on_accent } else { t.text };
+    let ink = if pressionado { t.on_accent } else { t.text };
     let seta = if expandida { crate::icons::Icon::ChevronDown } else { crate::icons::Icon::ChevronUp };
     crate::icons::paint(
         painter,
@@ -2046,79 +2328,16 @@ fn sheet_handle_barra(ui: &mut egui::Ui, rect: egui::Rect, titulo: &str) {
         ink,
     );
 
-    // Arrasto vertical impreciso, rastreado à mão pelos eventos do
-    // dedo (press -> moves -> release), NÃO pelo drag_delta do egui.
-    // Causa do "se ele for pra arrastar nn ta funcionando" no A32
-    // (v15): num aparelho lento o press, os moves e o release caem
-    // num frame só, e aí o egui não entrega dragged()/drag_delta
-    // utilizável — o gesto inteiro sumia, igual ao slider da v14.
-    // Aqui o dy total desde onde o dedo pousou manda (diagonal conta
-    // pelo componente vertical), cada 28dp vira um passo, e o lote
-    // de um frame só aplica os passos na ordem dos eventos.
-    let arrasto_key = egui::Id::unique("lightforge-sheet-drag");
-    // (y onde o dedo pousou, passos já aplicados neste gesto)
-    let mut gesto: Option<(f32, i32)> = ui.data(|d| d.get_temp::<(f32, i32)>(arrasto_key));
-    let mut arrastou = false;
-    let eventos: Vec<egui::Event> = ui.input(|i| i.events.clone());
-    for evento in &eventos {
-        match evento {
-            egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, .. } if rect.contains(*pos) => {
-                gesto = Some((pos.y, 0));
-            }
-            egui::Event::PointerMoved(pos) => {
-                if let Some((origem, aplicados)) = gesto {
-                    let dy = pos.y - origem;
-                    if dy.abs() > 12.0 {
-                        arrastou = true;
-                    }
-                    // Pra cima (dy negativo) expande; pra baixo recolhe.
-                    let passos = (-dy / 28.0).trunc() as i32;
-                    let delta = passos - aplicados;
-                    if delta != 0 {
-                        // Um passo por vez: step_sheet_state prende nas pontas.
-                        for _ in 0..delta.abs() {
-                            step_sheet_state(ui.ctx(), delta.signum());
-                        }
-                        gesto = Some((origem, passos));
-                        ui.ctx().request_repaint();
-                    }
-                }
-            }
-            egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: false, .. } => {
-                if let Some((origem, aplicados)) = gesto.take() {
-                    let dy = pos.y - origem;
-                    if dy.abs() > 12.0 {
-                        arrastou = true;
-                    }
-                    let passos = (-dy / 28.0).trunc() as i32;
-                    let delta = passos - aplicados;
-                    for _ in 0..delta.abs() {
-                        step_sheet_state(ui.ctx(), delta.signum());
-                    }
-                    if delta != 0 {
-                        ui.ctx().request_repaint();
-                    }
-                }
-            }
-            egui::Event::Touch { phase: egui::TouchPhase::Cancel, .. } => {
-                gesto = None;
-            }
-            _ => {}
+    // Toque no botão: Expandir vai pra expandida, Recolher volta pra
+    // metade — animado (snap), não teleportando. O toque na alça fora
+    // do botão e o arrasto moram em `process_sheet_gesture`.
+    if botao_resp.clicked() {
+        if let Some(anchors) = ui.data(|d| d.get_temp::<SheetAnchors>(sheet_anchors_key())) {
+            let now = ui.input(|i| i.time);
+            let from = current_sheet_height(ui.ctx(), anchors, sheet_state(ui.ctx()), now);
+            let target = if expandida { SheetState::Half } else { SheetState::Expanded };
+            start_sheet_anim(ui.ctx(), from, target, anchors, now);
         }
-    }
-    ui.data_mut(|d| match gesto {
-        Some(g) => {
-            d.insert_temp(arrasto_key, g);
-        }
-        None => {
-            d.remove::<(f32, i32)>(arrasto_key);
-        }
-    });
-    // Toque (sem arrastar): Expandir vai direto pra expandida,
-    // Recolher volta pra metade — o botão diz exatamente o que faz.
-    // Quem arrastou não dispara o toque no soltar.
-    if response.clicked() && !arrastou {
-        set_sheet_state(ui.ctx(), if expandida { SheetState::Half } else { SheetState::Expanded });
     }
 }
 

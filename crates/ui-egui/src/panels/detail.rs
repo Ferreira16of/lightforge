@@ -293,11 +293,15 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     if let Some((key, ms)) = shown.filter(|_| plan.window_edge.is_none()) {
         app.drag_scale.observe(key, ms, app.perf.host_frame_ms);
     }
-    // a pinch changes the zoom every frame: keep the sizes of before it until it is quiet
-    let plan = app.size_hold.apply(id, now, navigating, plan);
+    // a pinch changes the zoom every frame: keep the sizes of before it until it is quiet.
+    // v19: arrastar/animar a folha inferior muda a altura do canvas a
+    // cada frame pelo mesmo motivo — sem segurar, cada frame do gesto
+    // pedia um render novo da foto disputando CPU com o dedo no A32.
+    let folha_mexendo = crate::docking::sheet_moving(ui.ctx());
+    let plan = app.size_hold.apply(id, now, navigating || folha_mexendo, plan);
     // the drawn size in pixels, clamped first: a NaN or negative float must not become a size
     let drawn_px = |points: f32| (points * ppp).round().clamp(0.0, 65_536.0) as usize;
-    let fit_px = app.size_hold.display_fit(now, navigating, [drawn_px(target_rect.width()), drawn_px(target_rect.height())]);
+    let fit_px = app.size_hold.display_fit(now, navigating || folha_mexendo, [drawn_px(target_rect.width()), drawn_px(target_rect.height())]);
     if app.size_hold.holding(now) {
         ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(crate::region::HOLD_SECS));
     }

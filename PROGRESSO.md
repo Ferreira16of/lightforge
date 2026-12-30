@@ -468,3 +468,39 @@ Código: `lightcraft/` (clone raso, commit `d7516bd`).
   SHA256 d8a797914c5c23fee5b9d24e00438c0ec4d96a3dd4dc270737847b4bf37b3531.
   Release GitHub com asset + link direto. NÃO provado no A32/lab —
   segue 8/10.
+- v19 (2026-12-30, versionCode 19, 0.24.0-lightforge.19): Anthony
+  19:09: "Deixe o app mais liso e o arrastar e expandir ta PESSIMO,
+  corrija". Causa: a folha só tinha 3 alturas discretas e o gesto era
+  um passo a cada 28dp de dedo — entre passos ela não se mexia e no
+  passo pulava ~200dp de uma vez, sem animação (lê como travado e
+  depois teleportando). Correção: altura contínua seguindo o dedo
+  1:1 (altura inicial − dy) processada ANTES do layout em
+  responsive_workspace (mesmo frame, sem atraso), presa entre as
+  âncoras espiada/metade/expandida; ao soltar, snap animado ease-out
+  0,16–0,32s por posição+velocidade (arremesso >450dp/s vai pro
+  próximo estado, soltar devagar pro mais perto; deslocamento total
+  <48dp nunca é arremesso — lote único com moves coalescidos gerava
+  velocidade falsa de 1200dp/s); toque na alça e botão
+  Expandir/Recolher (alvo próprio 144×48dp, press no botão não vira
+  arrasto) alternam animado; clique sintético repetido após arrasto
+  não alterna sozinho; lote único press+moves+release continua
+  funcionando; reduzir movimento desliga a animação. Mais liso:
+  durante arrasto/snap o render da foto é segurado (SizeHold, como no
+  pinch) — antes cada frame mudava a altura do canvas e pedia render
+  novo disputando CPU com o dedo; folha não clona mais a lista de
+  eventos por frame; teste ocioso: 0 repaint imediato em 10 frames.
+  Testes folha_ 6/6 (v19: 1:1 diagonal exato, snap lento volta/
+  expande animado sem teleportar, arremesso, lote único longo/curto,
+  botão grande animado, ocioso sem repaint, matriz de prints; +
+  regressão folha v15/v16; suíte completa não rodada). Prints
+  prints-v19/ conferidos visualmente: presets 411x914
+  recolhida/meio-arrasto/expandida, editor 411x914, 914x411, tablet
+  retrato 800x1280 e paisagem 1280x800. .so android 50.052.352
+  bytes. APK lightforge-v19.apk: 25.361.163 bytes, SHA256
+  faf36f3f2d5156aeb620eb2c0cd8173e55bfc2592dd108ac0087793851f5ba63,
+  applicationId br.ferreira.lightforge, versionCode 19 > 18, mesma
+  chave da v18 (cert 7381a2dc...c195 conferido nos dois arquivos),
+  assinatura v2/v3, zipalign -P 16 OK, ponte JNI OK — atualiza por
+  cima no papel. Release GitHub v0.24.0-lightforge.19 com APK asset e
+  link direto. NÃO provado no Galaxy A32 nem em lab nesta rodada —
+  aprovação é do Anthony no aparelho dele; segue 8/10.
