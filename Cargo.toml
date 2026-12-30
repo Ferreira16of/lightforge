@@ -194,6 +194,16 @@ debug = "line-tables-only"
 [profile.test]
 opt-level = 1
 
+# The ui-egui test crate is huge: at opt-level 1 its rustc peaked past
+# 5 GB RSS and got OOM-killed in the 6 GB build VM (Lightforge v16,
+# 2026-12-30, also with codegen-units = 4). Opt-level 0 + no debuginfo
+# for this one crate keeps the compile peak inside the VM; the crates
+# it renders through stay at opt-level 1 above.
+[profile.test.package.lightcraft-ui-egui]
+opt-level = 0
+codegen-units = 16
+debug = false
+
 # Keep CPU denoise and engine crates at opt-level = 1 so denoise cache tests stay within their 30s timeout.
 [profile.dev.package.lightcraft-denoise]
 opt-level = 1

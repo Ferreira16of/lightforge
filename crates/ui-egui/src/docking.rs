@@ -1908,7 +1908,7 @@ fn responsive_workspace(app: &crate::LightcraftApp, ui: &egui::Ui) -> Option<(Wo
                 .clamp(64.0 + SHEET_HANDLE_H, (body.height() - 120.0).max(64.0 + SHEET_HANDLE_H));
             let titulo = match panel {
                 Panel::Library => "Library",
-                Panel::Presets => "Styles",
+                Panel::Presets => "Presets",
                 Panel::Tools => match app.ui.right {
                     crate::state::RightPanel::Edit => "Edit",
                     crate::state::RightPanel::Crop => "Crop",
@@ -1998,9 +1998,18 @@ fn sheet_handle_barra(ui: &mut egui::Ui, rect: egui::Rect, titulo: &str) {
     let painter = ui.painter();
     painter.rect_filled(rect, 0.0, t.chrome);
     painter.hline(rect.x_range(), rect.top() + 0.5, egui::Stroke::new(1.0, t.divider));
-    // Alça central (o sinal clássico de "arrasta aqui"), grande.
-    let pill = egui::Rect::from_center_size(egui::pos2(rect.center().x, rect.top() + 8.0), egui::vec2(56.0, 6.0));
-    painter.rect_filled(pill, 3.0, if response.dragged() { t.accent } else { t.icon });
+    // Alça central grande + a palavra "Arraste" embaixo dela: a
+    // barrinha muda era o "esse ngc eu nn sei" do Anthony (v15) —
+    // agora ela diz o que faz, sem depender de adivinhar o gesto.
+    let pill = egui::Rect::from_center_size(egui::pos2(rect.center().x - 8.0, rect.top() + 14.0), egui::vec2(64.0, 8.0));
+    painter.rect_filled(pill, 4.0, if response.dragged() || response.is_pointer_button_down_on() { t.accent } else { t.icon });
+    painter.text(
+        egui::pos2(rect.center().x - 8.0, rect.top() + 34.0),
+        egui::Align2::CENTER_CENTER,
+        crate::i18n::tr("Drag"),
+        t.font(11.5),
+        t.text_dim,
+    );
     // Título do painel à esquerda, abaixo da alça.
     painter.text(
         egui::pos2(rect.left() + 16.0, rect.top() + 30.0),
@@ -2035,33 +2044,78 @@ fn sheet_handle_barra(ui: &mut egui::Ui, rect: egui::Rect, titulo: &str) {
         ink,
     );
 
-    // Arrasto vertical impreciso: acumula o dy do dedo (diagonal conta
-    // pelo componente vertical) e cada 28dp vira um passo da folha.
-    // Sem depender de ScrollArea nem de precisão: a faixa inteira é a
-    // alça, e quem captura é ela (desenhada depois dos painéis).
-    let arrasto_key = egui::Id::unique("lightforge-sheet-drag-dy");
-    if response.drag_started() {
-        ui.data_mut(|d| d.insert_temp(arrasto_key, 0.0f32));
-    }
-    if response.dragged() {
-        let mut acumulado = ui.data(|d| d.get_temp::<f32>(arrasto_key)).unwrap_or(0.0) + response.drag_delta().y;
-        while acumulado <= -28.0 {
-            step_sheet_state(ui.ctx(), 1);
-            acumulado += 28.0;
+    // Arrasto vertical impreciso, rastreado à mão pelos eventos do
+    // dedo (press -> moves -> release), NÃO pelo drag_delta do egui.
+    // Causa do "se ele for pra arrastar nn ta funcionando" no A32
+    // (v15): num aparelho lento o press, os moves e o release caem
+    // num frame só, e aí o egui não entrega dragged()/drag_delta
+    // utilizável — o gesto inteiro sumia, igual ao slider da v14.
+    // Aqui o dy total desde onde o dedo pousou manda (diagonal conta
+    // pelo componente vertical), cada 28dp vira um passo, e o lote
+    // de um frame só aplica os passos na ordem dos eventos.
+    let arrasto_key = egui::Id::unique("lightforge-sheet-drag");
+    // (y onde o dedo pousou, passos já aplicados neste gesto)
+    let mut gesto: Option<(f32, i32)> = ui.data(|d| d.get_temp::<(f32, i32)>(arrasto_key));
+    let mut arrastou = false;
+    let eventos: Vec<egui::Event> = ui.input(|i| i.events.clone());
+    for evento in &eventos {
+        match evento {
+            egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, .. } if rect.contains(*pos) => {
+                gesto = Some((pos.y, 0));
+            }
+            egui::Event::PointerMoved(pos) => {
+                if let Some((origem, aplicados)) = gesto {
+                    let dy = pos.y - origem;
+                    if dy.abs() > 12.0 {
+                        arrastou = true;
+                    }
+                    // Pra cima (dy negativo) expande; pra baixo recolhe.
+                    let passos = (-dy / 28.0).trunc() as i32;
+                    let delta = passos - aplicados;
+                    if delta != 0 {
+                        // Um passo por vez: step_sheet_state prende nas pontas.
+                        for _ in 0..delta.abs() {
+                            step_sheet_state(ui.ctx(), delta.signum());
+                        }
+                        gesto = Some((origem, passos));
+                        ui.ctx().request_repaint();
+                    }
+                }
+            }
+            egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: false, .. } => {
+                if let Some((origem, aplicados)) = gesto.take() {
+                    let dy = pos.y - origem;
+                    if dy.abs() > 12.0 {
+                        arrastou = true;
+                    }
+                    let passos = (-dy / 28.0).trunc() as i32;
+                    let delta = passos - aplicados;
+                    for _ in 0..delta.abs() {
+                        step_sheet_state(ui.ctx(), delta.signum());
+                    }
+                    if delta != 0 {
+                        ui.ctx().request_repaint();
+                    }
+                }
+            }
+            egui::Event::Touch { phase: egui::TouchPhase::Cancel, .. } => {
+                gesto = None;
+            }
+            _ => {}
         }
-        while acumulado >= 28.0 {
-            step_sheet_state(ui.ctx(), -1);
-            acumulado -= 28.0;
+    }
+    ui.data_mut(|d| match gesto {
+        Some(g) => {
+            d.insert_temp(arrasto_key, g);
         }
-        ui.data_mut(|d| d.insert_temp(arrasto_key, acumulado));
-        ui.ctx().request_repaint();
-    }
-    if response.drag_stopped() {
-        ui.data_mut(|d| d.remove::<f32>(arrasto_key));
-    }
+        None => {
+            d.remove::<(f32, i32)>(arrasto_key);
+        }
+    });
     // Toque (sem arrastar): Expandir vai direto pra expandida,
     // Recolher volta pra metade — o botão diz exatamente o que faz.
-    if response.clicked() {
+    // Quem arrastou não dispara o toque no soltar.
+    if response.clicked() && !arrastou {
         set_sheet_state(ui.ctx(), if expandida { SheetState::Half } else { SheetState::Expanded });
     }
 }
@@ -2190,7 +2244,11 @@ pub fn show(app: &mut crate::LightcraftApp, ui: &mut egui::Ui) {
         let empty_mobile = crate::panels::empty_library::shown(&app.session)
             && crate::mobile_shell::action_dock_height(ui.ctx()) > 0.0;
         let grade_mobile = app.ui.view.is_grid() && crate::mobile_shell::single_panel(ui.ctx());
-        if !empty_mobile && !grade_mobile {
+        // v16: na foto do celular a barra de baixo era só avaliar, e
+        // avaliar saiu do app — a foto ganha a altura de volta.
+        let foto_mobile = crate::mobile_shell::ocultar_avaliacao(ui.ctx())
+            && matches!(app.ui.view, crate::state::ViewMode::Detail | crate::state::ViewMode::Compare | crate::state::ViewMode::Survey);
+        if !empty_mobile && !grade_mobile && !foto_mobile {
             crate::panels::bottombar::show(app, ui);
         }
         let bg = match app.ui.view {

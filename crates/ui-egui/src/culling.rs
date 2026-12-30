@@ -145,6 +145,14 @@ pub(crate) fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     if crate::mobile_shell::top_bar_height(ui.ctx()).is_none() {
         return;
     }
+    // v16: avaliar saiu do app — a camada de escolher/rejeitar não
+    // abre mais, mesmo se um estado antigo a deixou ligada.
+    if crate::mobile_shell::ocultar_avaliacao(ui.ctx()) {
+        if ler_estado(ui.ctx()).ativo {
+            set_active(ui.ctx(), false);
+        }
+        return;
+    }
     let corpo = ui.max_rect();
     let mut estado = ler_estado(ui.ctx());
     // Foto grande no modo de escolher: folha/painéis recolhem ao entrar e

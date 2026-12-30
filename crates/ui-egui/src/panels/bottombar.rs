@@ -47,8 +47,9 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     // `barra_avaliacao_movel`). A pílula de desktop (estrela de 19dp,
     // flag de 22dp, zoom "Ajustar" do lado) era o "negócio de avaliar
     // a imagem" que o Anthony reprovou: pequeno, mudo e apertado.
-    let avaliar_movel = (crate::mobile_shell::bottom_nav(ui.ctx()) || crate::mobile_shell::phone_landscape(ui.ctx()))
-        && matches!(app.ui.view, ViewMode::Detail | ViewMode::Compare | ViewMode::Survey);
+    // v16: avaliar saiu do app no celular (ver ocultar_avaliacao);
+    // a barra grande de estrelas/marcas não desenha mais.
+    let avaliar_movel = false;
     egui::Panel::bottom("bottom_bar")
         .exact_size(if avaliar_movel { 49.0 } else { t.bottom_bar_h })
         .frame(egui::Frame::NONE.fill(t.chrome).inner_margin(egui::Margin::symmetric(craft::theme::Space::S12.px() as i8, 0)))
@@ -215,6 +216,10 @@ const PILL_W: f32 = 208.0;
 /// The rating/flag pill and copy/paste settings, between `from` and `to` (the side groups): the
 /// copy buttons go first when there is no room (they are in the Edit menu too), then the pill.
 fn centre(app: &mut LightcraftApp, ui: &mut egui::Ui, full: Rect, from: f32, to: f32) {
+    // v16: a pílula central é estrela/marca — fora no celular.
+    if crate::mobile_shell::ocultar_avaliacao(ui.ctx()) {
+        return;
+    }
     let t = Tokens::get(ui.ctx());
     let has_clip = app.session.clipboard.is_some();
     let label = crate::i18n::tr(if has_clip { "Paste Edit Settings" } else { "Copy Edit Settings" });
@@ -402,6 +407,7 @@ fn right_side(app: &mut LightcraftApp, ui: &mut egui::Ui, full: Rect, compact_zo
     );
     child.spacing_mut().item_spacing.x = gap.inline;
     if matches!(app.ui.view, ViewMode::Compare | ViewMode::Survey)
+        && !crate::mobile_shell::ocultar_avaliacao(child.ctx())
         && icon_button(
             &mut child,
             "autoAdvance",
@@ -590,6 +596,10 @@ fn sort_rows(app: &LightcraftApp, ui: &mut egui::Ui, enabled: bool, pick: &mut O
         ("File Size", FileSize, "fileSize"),
         ("Random", Random, "random"),
     ]) {
+        // v16: ordenar por avaliação/marca fora no celular.
+        if crate::mobile_shell::ocultar_avaliacao(ui.ctx()) && matches!(k, "rating" | "flag") {
+            continue;
+        }
         if sort_choice(ui, &format!("sort:key:{k}"), label, shown_key == key, enabled) {
             *pick = Some(("library.sort", json!({"key": k})));
         }

@@ -1536,30 +1536,141 @@ pub fn show_in_window(app: &mut LightcraftApp, ui: &mut egui::Ui, max_width: f32
     used
 }
 
-/// Botão "Menu" do celular (v15): a barra do framework colapsa pra
-/// um "…" mudo em qualquer largura de telefone (conferido em print:
-/// 76/86/96dp) — botão confuso. Aqui o botão tem nome e alvo de
-/// dedo, e abre os mesmos títulos/itens da barra, um nível abaixo.
+/// Menu do celular (v16): folha inferior com linhas grandes e só
+/// ações úteis no telefone. Antes (v15) o botão abria os títulos do
+/// desktop — Arquivo/Editar/Exibir/Foto/Janela/Ajuda, com atalhos de
+/// teclado e avaliar no meio — que o Anthony mandou melhorar e tirar
+/// o avaliar. Nada de submenu, nada de atalho pintado, nada de
+/// estrela/marca: importar, exportar, desfazer/refazer, álbum,
+/// seleção, filtros, configurações e sobre, cada linha com 56dp.
+fn menu_movel_key() -> egui::Id {
+    egui::Id::unique("lightforge-menu-movel-aberto")
+}
+
+pub(crate) fn menu_movel_aberto(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(menu_movel_key())).unwrap_or(false)
+}
+
+pub(crate) fn set_menu_movel_aberto(ctx: &egui::Context, aberto: bool) {
+    ctx.data_mut(|d| d.insert_temp(menu_movel_key(), aberto));
+    ctx.request_repaint();
+}
+
+/// Botão "Menu" nomeado da barra da biblioteca: abre/fecha a folha.
 pub fn show_menu_button(app: &mut LightcraftApp, ui: &mut egui::Ui) {
-    let bar = menu_bar(app);
-    let mac = ui.ctx().os() == egui::os::OperatingSystem::Mac;
-    let clicked: Clicked = Default::default();
+    let _ = app;
     let resp = ui.add_sized(
         [76.0, 48.0],
         egui::Button::new(egui::RichText::new(crate::i18n::tr("Menu")).size(15.0)).corner_radius(12.0),
     );
     crate::widgets::register_response("menu:all", resp.rect, &resp);
-    egui::Popup::menu(&resp).show(|ui| {
-        for (title, items) in &bar {
-            ui.menu_button(crate::i18n::tr(title), |ui| nodes_ui(ui, items, mac, &clicked, 1));
+    if resp.clicked() {
+        set_menu_movel_aberto(ui.ctx(), !menu_movel_aberto(ui.ctx()));
+    }
+}
+
+/// A folha do menu, desenhada pela shell sobre o corpo (sem cobrir a
+/// navegação inferior). Tocar fora, no fechar ou no voltar fecha.
+pub(crate) fn show_mobile_menu_sheet(app: &mut LightcraftApp, ui: &mut egui::Ui, safe: egui::Rect, bottom_reserve: f32) {
+    if !menu_movel_aberto(ui.ctx()) {
+        return;
+    }
+    use crate::icons::Icon;
+    // Camada Foreground: a barra da folha (Biblioteca/Expandir) também
+    // mora nela e, desenhada no corpo, cobria a linha Configurações e
+    // roubava o toque dela (print v16 menu-411x914). A folha do menu é
+    // desenhada depois do corpo, então fica por cima.
+    let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::new("lightforge-menu-sheet"));
+    // A barra da folha é uma Area Foreground e sobe na pilha quando
+    // tocada; sem move_to_top ela continua por cima do menu e rouba
+    // o toque da linha que estiver atrás dela (Configurações, v16).
+    ui.ctx().move_to_top(layer);
+    let mut sheet_ui = ui.new_child(egui::UiBuilder::new().layer_id(layer).max_rect(safe));
+    let ui = &mut sheet_ui;
+    let t = crate::theme::Tokens::get(ui.ctx());
+    let veil = egui::Rect::from_min_max(safe.min, egui::pos2(safe.right(), (safe.bottom() - bottom_reserve).max(safe.top())));
+    ui.painter().rect_filled(veil, 0.0, egui::Color32::from_black_alpha(140));
+    let has_photo = app.session.active().is_some();
+    let filtering = app.session.filter != Default::default();
+    // (id, ícone, rótulo, comando, habilitado)
+    let rows: [(&str, Icon, &str, &str, bool); 9] = [
+        ("import", Icon::Plus, "Import Photos", "file.addPhotos", true),
+        ("export", Icon::Share, "Export photo", "dialog.export", has_photo),
+        ("undo", Icon::Back, "Undo", "edit.undo", !app.session.undo.is_empty()),
+        ("redo", Icon::Forward, "Redo", "edit.redo", !app.session.redo.is_empty()),
+        ("newAlbum", Icon::Album, "New Album", "dialog.newAlbum", true),
+        ("selectAll", Icon::Check, "Select All", "library.selectAll", true),
+        ("clearFilters", Icon::Filter, "Clear Filters", "library.clearFilter", filtering),
+        ("settings", Icon::Gear, "Settings", "app.settings", true),
+        ("about", Icon::Info, "About", "app.about", true),
+    ];
+    // Tela curta (360x740): a linha encolhe até 48dp pra caberem as
+    // 9 — antes a última (Sobre) simplesmente não desenhava.
+    let disponivel = veil.height() - 16.0 - 52.0 - 12.0;
+    let row_h = (disponivel / rows.len() as f32).clamp(48.0, 56.0);
+    let sheet_h = (52.0 + rows.len() as f32 * row_h + 12.0).min(veil.height() - 16.0);
+    let sheet = egui::Rect::from_min_max(egui::pos2(safe.left(), veil.bottom() - sheet_h), egui::pos2(safe.right(), veil.bottom()));
+    // Véu tocável só acima da folha: sobre a folha quem recebe o dedo
+    // são as linhas, nunca o véu fechando o menu.
+    let veil_top = egui::Rect::from_min_max(veil.min, egui::pos2(veil.right(), sheet.top()));
+    let veil_resp = ui.interact(veil_top, egui::Id::unique("lightforge-menu-veil"), egui::Sense::click());
+    if veil_resp.clicked() {
+        set_menu_movel_aberto(ui.ctx(), false);
+        return;
+    }
+    ui.painter().rect_filled(sheet, egui::CornerRadius { nw: 20, ne: 20, sw: 0, se: 0 }, t.chrome);
+    ui.painter().rect_stroke(sheet, egui::CornerRadius { nw: 20, ne: 20, sw: 0, se: 0 }, egui::Stroke::new(1.0, t.divider), egui::StrokeKind::Inside);
+    let pill = egui::Rect::from_center_size(egui::pos2(sheet.center().x, sheet.top() + 12.0), egui::vec2(44.0, 5.0));
+    ui.painter().rect_filled(pill, 2.5, t.divider);
+    ui.painter().text(
+        egui::pos2(sheet.left() + 20.0, sheet.top() + 38.0),
+        egui::Align2::LEFT_CENTER,
+        crate::i18n::tr("Menu"),
+        t.semibold(17.0),
+        t.text,
+    );
+    let close_rect = egui::Rect::from_center_size(egui::pos2(sheet.right() - 28.0, sheet.top() + 38.0), egui::vec2(48.0, 48.0));
+    let close = ui.interact(close_rect, egui::Id::unique("lightforge-menu-close"), egui::Sense::click());
+    crate::widgets::register_response("menu-mobile:close", close_rect, &close);
+    close.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, crate::i18n::tr("Close")));
+    crate::icons::paint(ui.painter(), egui::Rect::from_center_size(close_rect.center(), egui::vec2(20.0, 20.0)), Icon::Close, t.icon);
+    if close.clicked() {
+        set_menu_movel_aberto(ui.ctx(), false);
+        return;
+    }
+    let mut y = sheet.top() + 52.0;
+    for (id, icon, label, command, enabled) in rows {
+        let row = egui::Rect::from_min_size(egui::pos2(sheet.left() + 8.0, y), egui::vec2(sheet.width() - 16.0, row_h));
+        y += row_h;
+        if row.bottom() > sheet.bottom() + 0.5 {
+            continue;
         }
-    });
-    if let Some((id, params)) = clicked.into_inner() {
-        let r = run_item(app, &id, params);
-        if let Err(e) = r
-            && says_why_it_refused(app, &id)
-        {
-            app.toast(ui.ctx(), e);
+        let registry = format!("menu-mobile:{id}");
+        let response = ui.interact(row, egui::Id::unique(&registry), egui::Sense::click());
+        crate::widgets::register_response(&registry, row, &response);
+        let label = crate::i18n::tr(label);
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Button, enabled, label));
+        if response.is_pointer_button_down_on() && enabled {
+            ui.painter().rect_filled(row, 14.0, t.pressed);
+        }
+        let ink = if enabled { t.icon } else { t.text_disabled };
+        crate::icons::paint(ui.painter(), egui::Rect::from_center_size(egui::pos2(row.left() + 28.0, row.center().y), egui::vec2(24.0, 24.0)), icon, ink);
+        ui.painter().text(
+            egui::pos2(row.left() + 56.0, row.center().y),
+            egui::Align2::LEFT_CENTER,
+            label,
+            egui::FontId::proportional(16.0),
+            if enabled { t.text } else { t.text_disabled },
+        );
+        if response.clicked() {
+            if enabled {
+                set_menu_movel_aberto(ui.ctx(), false);
+                if let Err(e) = app.run(command, json!({})) {
+                    app.toast_error(ui.ctx(), e);
+                }
+                return;
+            }
+            app.toast(ui.ctx(), crate::i18n::tr("No photo yet — import one to edit"));
         }
     }
 }

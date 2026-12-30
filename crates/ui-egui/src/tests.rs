@@ -92,6 +92,7 @@ mod library_problem;
 mod lifecycle_037;
 mod lightforge_layout;
 mod lightforge_v15;
+mod lightforge_v16;
 mod lightroom_destination;
 mod lights_out;
 mod loading_cell;

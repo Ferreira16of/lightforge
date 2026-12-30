@@ -2735,6 +2735,8 @@ fn view_back_command(app: &mut LightcraftApp, ctx: &egui::Context) -> Result<Val
     let mobile = crate::mobile_shell::single_panel(ctx);
     if app.ui.dialog.is_some() {
         app.ui.dialog = None;
+    } else if mobile && crate::menubar::menu_movel_aberto(ctx) {
+        crate::menubar::set_menu_movel_aberto(ctx, false);
     } else if mobile && crate::panels::strip::more_open(ctx) {
         crate::panels::strip::set_more_open(ctx, false);
     } else if mobile

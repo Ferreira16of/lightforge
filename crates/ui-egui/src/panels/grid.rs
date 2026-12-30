@@ -1425,38 +1425,15 @@ fn library_header(app: &mut LightcraftApp, ui: &mut egui::Ui, cnt: &str) -> Rect
     ui.painter().rect_filled(hr, 0.0, t.canvas);
     let full = crate::i18n::source_title(&app.session);
     if mobile {
-        let botao_w = 172.0;
-        let room = (hr.width() - 16.0 - botao_w - 12.0).max(0.0);
+        // v16: "Escolher fotos" (avaliar deslizando) saiu do app;
+        // o cabeçalho é só título + contagem, largura toda.
+        let room = (hr.width() - 32.0).max(0.0);
         let font = t.semibold(19.0);
         let title = crate::widgets::elide_head(&full, room, |s| ui.painter().layout_no_wrap(s.to_string(), font.clone(), t.text).size().x);
         let title_rect = ui.painter().text(pos2(hr.left() + 16.0, hr.top() + 22.0), Align2::LEFT_CENTER, &title, font, t.text);
         crate::widgets::register_with_tooltip(ui, "grid:title", title_rect, (title != full).then_some(full.as_str()));
         let count_rect = ui.painter().text(pos2(hr.left() + 16.0, hr.top() + 46.0), Align2::LEFT_CENTER, cnt, t.font(12.5), t.text_dim);
         crate::widgets::register(ui, "grid:count", count_rect);
-        let botao = Rect::from_min_size(pos2(hr.right() - 12.0 - botao_w, hr.center().y - 24.0), vec2(botao_w, 48.0));
-        let resp = ui.interact(botao, egui::Id::unique("lightforge-escolher-fotos"), Sense::click());
-        crate::widgets::register_response("button:choosePhotos", botao, &resp);
-        resp.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, crate::i18n::tr("Choose photos"))
-        });
-        ui.painter().rect_filled(botao, 14.0, if resp.is_pointer_button_down_on() { t.pressed } else { t.button });
-        ui.painter().rect_stroke(botao, 14.0, egui::Stroke::new(1.0, t.button_border), egui::StrokeKind::Inside);
-        crate::icons::paint(
-            ui.painter(),
-            Rect::from_center_size(pos2(botao.left() + 24.0, botao.center().y), vec2(20.0, 20.0)),
-            crate::icons::Icon::FlagPick,
-            t.pick,
-        );
-        ui.painter().text(
-            pos2(botao.left() + 40.0, botao.center().y),
-            Align2::LEFT_CENTER,
-            crate::i18n::tr("Choose photos"),
-            t.semibold(15.0),
-            t.text,
-        );
-        if resp.clicked() {
-            crate::culling::entrar(app, ui.ctx());
-        }
         return hr;
     }
     // the title gives way to the count: a long album or folder name is trimmed, in full on hover;
@@ -1994,6 +1971,12 @@ fn context_menu_open_and_edit(app: &mut LightcraftApp, ui: &mut egui::Ui, id: Ph
 }
 
 fn context_menu_rate(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
+    // v16: avaliar fora do menu da foto no celular; rótulo de cor fica.
+    if crate::mobile_shell::ocultar_avaliacao(ui.ctx()) {
+        let label = Menu::submenu_row(ui, crate::i18n::tr("Set Color Label"), |ui, _| label_menu(app, ui, id));
+        publish(ui, "button:contextSetLabel", &label.response);
+        return;
+    }
     let rating = Menu::submenu_row(ui, crate::i18n::tr("Set Rating"), |ui, _| {
         for r in 0..=5 {
             let row = Row::new(if r == 0 { crate::i18n::tr("No Stars").to_string() } else { "★".repeat(r) });

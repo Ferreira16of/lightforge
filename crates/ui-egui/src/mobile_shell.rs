@@ -140,6 +140,16 @@ pub fn single_panel(ctx: &egui::Context) -> bool {
     plan.bottom_sheet.is_some() || plan.form_factor == FormFactor::PhoneLandscape
 }
 
+/// Avaliar imagem saiu do Lightforge (Anthony, 2026-12-30: "tira qlqr
+/// coisa de avaliar"): na janela de um painel só (celular), nenhuma
+/// superfície mostra estrela, marca Escolher/Rejeitar, filtro por
+/// avaliação/marca nem o modo Escolher fotos. O catálogo guarda os
+/// campos antigos intactos — só a UI some, biblioteca antiga não
+/// quebra. Desktop largo mantém o original.
+pub fn ocultar_avaliacao(ctx: &egui::Context) -> bool {
+    single_panel(ctx)
+}
+
 /// Gancho do host Android para o botão Importar original: no Android não
 /// há diálogo de arquivos por caminho — quem escolhe é o photo picker do
 /// sistema, assíncrono, e a foto volta pela ponte copy-in até o catálogo.

@@ -633,13 +633,18 @@ fn marks_row(ctx: &egui::Context, p: &Painter, t: &Tokens, m: &Metrics, th: &Thu
         // painted only, nothing here takes a click: geometry, not a widget
         crate::widgets::register_geometry(ctx, format!("{prefix}:{name}:{}", photo.id.0), at);
     };
-    let marks = if only_label {
+    let mut marks = if only_label {
         Marks { label: true, ..Marks::default() }
     } else if th.extras {
         Marks::of(photo)
     } else {
         Marks { rating: 0, edited: false, ..Marks::of(photo) }
     };
+    // v16: estrela/marca de avaliação fora da miniatura no celular.
+    if crate::mobile_shell::ocultar_avaliacao(ctx) {
+        marks.rating = 0;
+        marks.flag = false;
+    }
     let layout = bar_layout(rect.width(), marks, m, !th.surround);
     let bar = marks_extent(rect, marks, th.hot, only_label, !th.surround, m)?;
     if !only_label && (th.hot || m.band) {

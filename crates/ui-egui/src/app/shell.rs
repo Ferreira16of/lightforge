@@ -207,6 +207,8 @@ pub(super) fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
             safe
         };
         crate::panels::strip::show_more_sheet(app, ui, sheet_safe, reserve);
+        // Folha do Menu (v16) por cima do corpo, mesma reserva.
+        crate::menubar::show_mobile_menu_sheet(app, ui, sheet_safe, reserve);
     }
     // Escolher fotos deslizando (camada sobre o corpo, sem cobrir a
     // barra inferior; foto e marca são as originais do engine).

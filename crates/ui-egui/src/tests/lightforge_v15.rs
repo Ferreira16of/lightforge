@@ -11,7 +11,6 @@
 
 use std::time::Duration;
 
-use lightcraft_catalog::Flag;
 use serde_json::json;
 
 use crate::headless::Headless;
@@ -136,7 +135,7 @@ fn biblioteca_v15_poucos_botoes_com_nome_e_grade_grande() {
         let h = cena(size, "grade");
         gravar_print(&h, nome);
         // Botões nomeados, alvo de dedo.
-        for id in ["button:choosePhotos", "dock:import", "dock:camera", "sheet:handle", "sheet:expand"] {
+        for id in ["dock:import", "dock:camera", "sheet:handle", "sheet:expand"] {
             let r = rect(&h, id);
             assert!(r.height() >= 48.0, "{nome}: {id} abaixo de 48dp: {r:?}");
             assert!(r.left() >= -0.5 && r.right() <= size[0] + 0.5, "{nome}: {id} cortado: {r:?}");
@@ -147,7 +146,7 @@ fn biblioteca_v15_poucos_botoes_com_nome_e_grade_grande() {
             assert!(!tem(&h, id), "{nome}: {id} ainda na biblioteca");
         }
         let textos = h.painted_text().join("\n");
-        for esperado in ["Menu", "Filtros", "Escolher fotos", "Importar fotos", "Biblioteca", "Expandir"] {
+        for esperado in ["Menu", "Filtros", "Importar fotos", "Biblioteca", "Expandir"] {
             assert!(textos.contains(esperado), "{nome}: falta {esperado:?} em:\n{textos}");
         }
         assert!(!textos.lines().any(|l| l.trim() == "…" || l.trim() == "..."), "{nome}: menu mudo … em:\n{textos}");
@@ -207,34 +206,17 @@ fn folha_v15_arrastar_pra_cima_funciona_e_botao_expandir_tambem() {
 }
 
 #[test]
-fn avaliar_v15_estrela_e_flag_grandes_e_funcionam() {
-    for (size, nome) in [([411.0, 914.0], "editor-avaliar-411x914"), ([360.0, 740.0], "editor-360x740")] {
-        let mut h = cena(size, "editor");
+fn avaliar_v15_saiu_do_app_na_v16() {
+    // v16 (Anthony: "tira qlqr coisa de avaliar"): a fileira grande
+    // de estrelas/marcas da v15 não existe mais no editor.
+    for (size, nome) in [([411.0, 914.0], "editor-sem-avaliar-411x914"), ([360.0, 740.0], "editor-sem-avaliar-360x740")] {
+        let h = cena(size, "editor");
         gravar_print(&h, nome);
-        for id in ["star:bottom:1", "star:bottom:5", "flag:pick", "flag:reject"] {
-            let r = rect(&h, id);
-            assert!(r.width() >= 48.0 && r.height() >= 48.0, "{nome}: {id} abaixo de 48dp: {r:?}");
+        for id in ["star:bottom:1", "star:bottom:5", "flag:pick", "flag:reject", "flag:unflag"] {
+            assert!(!tem(&h, id), "{nome}: {id} ainda no editor");
         }
-        assert!(!tem(&h, "flag:unflag"), "{nome}: círculo mudo de sem-marcação voltou");
         let textos = h.painted_text().join("\n");
-        for esperado in ["Escolher", "Rejeitar"] {
-            assert!(textos.contains(esperado), "{nome}: falta {esperado:?} em:\n{textos}");
-        }
-        let ativa = h.app.session.active().expect("foto ativa");
-        // Toque impreciso na 4ª estrela (fora do centro): avalia 4.
-        let estrela4 = rect(&h, "star:bottom:4");
-        tocar(&mut h, estrela4.center() + egui::vec2(10.0, -12.0));
-        assert_eq!(h.app.session.catalog.photo(ativa).unwrap().rating, 4, "{nome}: estrela não avaliou");
-        // Escolher marca; tocar de novo limpa.
-        let escolher = rect(&h, "flag:pick");
-        tocar(&mut h, escolher.center() + egui::vec2(-8.0, 10.0));
-        assert_eq!(h.app.session.catalog.photo(ativa).unwrap().flag, Flag::Pick, "{nome}: Escolher não marcou");
-        let escolher = rect(&h, "flag:pick");
-        tocar(&mut h, escolher.center());
-        assert_eq!(h.app.session.catalog.photo(ativa).unwrap().flag, Flag::None, "{nome}: tocar de novo não limpou");
-        let rejeitar = rect(&h, "flag:reject");
-        tocar(&mut h, rejeitar.center());
-        assert_eq!(h.app.session.catalog.photo(ativa).unwrap().flag, Flag::Reject, "{nome}: Rejeitar não marcou");
+        assert!(!textos.lines().any(|l| l.trim() == "Escolher" || l.trim() == "Rejeitar"), "{nome}: marca ainda visível:\n{textos}");
     }
 }
 
@@ -287,24 +269,14 @@ fn recortar_v15_alca_arrasta_chips_e_cancelar_desfaz() {
 }
 
 #[test]
-fn escolher_fotos_v15_avalia_com_estrelas_grandes() {
-    for (size, nome) in [([411.0, 914.0], "avaliar-411x914"), ([360.0, 740.0], "avaliar-360x740")] {
-        let mut h = cena(size, "grade");
-        let entrada = rect(&h, "button:choosePhotos");
-        tocar(&mut h, entrada.center());
+fn escolher_fotos_v15_saiu_do_app_na_v16() {
+    // v16: sem botão Escolher fotos na biblioteca, sem camada de
+    // escolher/rejeitar deslizando.
+    for (size, nome) in [([411.0, 914.0], "biblioteca-sem-escolher-411x914"), ([360.0, 740.0], "biblioteca-sem-escolher-360x740")] {
+        let h = cena(size, "grade");
         gravar_print(&h, nome);
-        for id in ["star:culling:1", "star:culling:5", "button:choosePhotosPick", "button:choosePhotosReject", "button:choosePhotosUndo", "button:choosePhotosClose"] {
-            let r = rect(&h, id);
-            assert!(r.height() >= 48.0, "{nome}: {id} abaixo de 48dp: {r:?}");
-        }
-        let ativa = h.app.session.active().expect("foto ativa no escolher");
-        let estrela5 = rect(&h, "star:culling:5");
-        tocar(&mut h, estrela5.center() + egui::vec2(-9.0, 11.0));
-        assert_eq!(h.app.session.catalog.photo(ativa).unwrap().rating, 5, "{nome}: estrela do escolher não avaliou");
-        // Escolher marca e avança.
-        let escolher = rect(&h, "button:choosePhotosPick");
-        tocar(&mut h, escolher.center());
-        assert_eq!(h.app.session.catalog.photo(ativa).unwrap().flag, Flag::Pick, "{nome}: Escolher não marcou");
-        assert_ne!(h.app.session.active(), Some(ativa), "{nome}: Escolher não avançou");
+        assert!(!tem(&h, "button:choosePhotos"), "{nome}: botão Escolher fotos ainda na biblioteca");
+        let textos = h.painted_text().join("\n");
+        assert!(!textos.contains("Escolher fotos"), "{nome}: Escolher fotos ainda visível:\n{textos}");
     }
 }

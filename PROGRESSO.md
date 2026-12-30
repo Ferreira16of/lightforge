@@ -371,3 +371,50 @@ Código: `lightcraft/` (clone raso, commit `d7516bd`).
   2027-01-01T10:30Z): https://muse.ai/files/818581598005530/1187185070698710/xiepxo2kmo5krg0f3nibpg8m/lightforge-v15.apk
   NÃO provado no Galaxy A32 nem em lab nesta rodada — aprovação é
   do Anthony no aparelho dele; segue 8/10.
+- v16 (2026-12-30, versionCode 16, 0.24.0-lightforge.16): Anthony
+  no A32 (10:50): "Melhora esse 3 pontinhos e tira qlqr coisa de
+  avaliar" + barrinha azul acima de Predefinições "se ele for pra
+  arrastar nn ta funcionando". Menu: o popup desktop
+  Arquivo/Editar/Exibir/Foto/Janela/Ajuda virou folha mobile pt-BR
+  com 9 linhas grandes (Importar fotos, Exportar foto, Desfazer,
+  Refazer, Novo álbum, Selecionar tudo, Limpar filtros,
+  Configurações, Sobre; 56dp, 48dp mínimo em tela curta), sem
+  submenu/atalho/avaliar. Defeitos achados nos prints e corrigidos:
+  a barra da folha (Foreground) cobria/roubava a linha
+  Configurações — menu agora é Foreground com move_to_top e véu
+  tocável só acima da folha; em 360x740 a linha Sobre não desenhava
+  — altura da linha agora se ajusta. Avaliar saiu da UI mobile
+  inteira: estrelas/flags do editor e da grade, Escolher fotos/
+  culling, filtros e chips de estrela/flag, fonte Escolhidas,
+  ordenar por avaliação, badges na miniatura e no overlay de info,
+  menu de contexto da foto; modelo/catálogo intactos (teste prova
+  rating 4 + flag Pick gravados continuam lá, só não aparecem).
+  Folha: a alça dependia de drag_started/dragged/drag_delta do
+  egui; num aparelho lento press+moves+release caem num frame só e
+  o gesto some (mesma família do slider v14). Agora o arrasto é
+  rastreado pelos eventos do dedo (origem no press, dy total,
+  diagonal conta só vertical, 28dp por passo, lote único processado
+  na ordem), a pílula ganhou o rótulo "Arraste" e o botão nomeado
+  Expandir/Recolher continua. Ressalva honesta: o teste de lote
+  único passa depois da correção, mas a falha "antes" não foi
+  capturada — as tentativas pré-correção morreram compilando
+  (OOM da VM). Testes direcionados 13/13 (3 novos v16: menu sem
+  desktop/sem avaliar nos dois tamanhos + toque em Configurações,
+  sem avaliar em grade/editor/presets/filtros, folha lote
+  único+diagonal+botão; v15/layout atualizados onde o recurso foi
+  removido por ordem; suíte completa não rodada). Compilar o crate
+  de testes estourava a VM (rustc >5 GB, OOM repetido): perfil
+  test do lightcraft-ui-egui agora é opt-level 0/sem debuginfo
+  (Cargo.toml, comentado). Prints 411x914 e 360x740 em prints-v16/
+  conferidos um a um (menu, grade, editor, filtros, Predefinições
+  recolhida/expandida). .so android 50.081.632 bytes. APK
+  lightforge-v16.apk: 25.373.451 bytes, SHA256
+  3c7dbd48c6bec60700f3d6942c3745cb77c6fb46f784a0b337ac49522a56d6b0,
+  applicationId br.ferreira.lightforge, versionCode 16 > 15, mesma
+  chave da v15 (cert 7381a2dc...c195 conferido nos dois arquivos),
+  assinatura v2/v3, zipalign -P 16 OK, ponte JNI OK — atualiza por
+  cima no papel. Entrega pela ordem nova do Anthony (11:05):
+  release GitHub v0.24.0-lightforge.16 com APK asset e link direto
+  de download, nunca muse.ai/anexo (ferramentas/publicar_release.py).
+  NÃO provado no Galaxy A32 nem em lab nesta rodada — aprovação é
+  do Anthony no aparelho dele; segue 8/10.

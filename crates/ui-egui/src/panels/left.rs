@@ -100,8 +100,11 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
             let mut sources = vec![
                 SideRow::new("all", "image", crate::i18n::tr("All Photos")).count(Some(total)),
                 SideRow::new("recentlyAdded", "clock", crate::i18n::tr("Recently Added")),
-                SideRow::new("picks", "flag", crate::i18n::tr("Picks")).count(Some(picks)),
             ];
+            // v16: "Escolhidas" (marca de avaliação) fora no celular.
+            if !crate::mobile_shell::ocultar_avaliacao(ui.ctx()) {
+                sources.push(SideRow::new("picks", "flag", crate::i18n::tr("Picks")).count(Some(picks)));
+            }
             if missing > 0 || src == LibrarySource::Missing {
                 sources.push(SideRow::new("missing", "folder", crate::i18n::tr("Missing Photos")).count(Some(missing)));
             }

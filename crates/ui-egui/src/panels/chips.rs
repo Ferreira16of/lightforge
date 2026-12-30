@@ -127,6 +127,19 @@ impl Glyph for ChipClose {
 
 /// Draws the strip; does nothing without chips.
 pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, chips: &[FilterChip]) {
+    // v16: chip de avaliação/marca não aparece no celular (o filtro
+    // antigo se limpa pelo Menu > Limpar filtros).
+    let chips_owned: Vec<FilterChip>;
+    let chips: &[FilterChip] = if crate::mobile_shell::ocultar_avaliacao(ui.ctx()) {
+        chips_owned = chips
+            .iter()
+            .filter(|c| c.clear.get("rating").is_none() && c.clear.get("flags").is_none() && c.clear.get("flag").is_none())
+            .cloned()
+            .collect();
+        &chips_owned
+    } else {
+        chips
+    };
     if chips.is_empty() {
         return;
     }

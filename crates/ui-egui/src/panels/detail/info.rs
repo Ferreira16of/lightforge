@@ -94,7 +94,7 @@ pub(super) fn info_overlay_extent(app: &LightcraftApp, p: &egui::Painter, photo:
     let text = lines.iter().enumerate().fold(info_overlay_top(app, &t), |y, (i, l)| {
         y + p.layout_no_wrap(l.clone(), info_overlay_font(p.ctx(), i), Color32::PLACEHOLDER).size().y + INFO_OVERLAY_GAP
     });
-    text + if has_overlay_badges(photo) { OVERLAY_BADGES_H } else { 0.0 }
+    text + if has_overlay_badges(photo) && !crate::mobile_shell::ocultar_avaliacao(p.ctx()) { OVERLAY_BADGES_H } else { 0.0 }
 }
 
 /// Where the info overlay's text starts below the canvas' top: the full-screen preview has no top
@@ -150,7 +150,8 @@ fn overlay_badges(p: &egui::Painter, t: &Tokens, at: Pos2, photo: &lightcraft_ca
         Flag::Reject => Some((Icon::FlagReject, t.photo_reject)),
         Flag::None => None,
     };
-    if !has_overlay_badges(photo) {
+    // v16: estrela/marca fora do overlay no celular.
+    if !has_overlay_badges(photo) || crate::mobile_shell::ocultar_avaliacao(p.ctx()) {
         return at.y;
     }
     let stars = photo.rating.min(5);

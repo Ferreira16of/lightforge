@@ -251,14 +251,17 @@ fn navegacao_v12_editor_mais_e_voltar() {
         !h.app.widgets.iter().any(|(id, _)| id == "dock:import" || id == "dock:camera"),
         "dock de importar não mora no editor"
     );
-    // A pílula Escolher fotos é da grade: no editor ela flutuava
-    // sobre as ferramentas (prints v12).
+    // Escolher fotos (culling por avaliação) saiu do app inteiro na
+    // v16 por ordem do Anthony: nem no editor, nem na grade.
     assert!(
         !h.app.widgets.iter().any(|(id, _)| id == "button:choosePhotos"),
-        "pílula Escolher fotos não mora no editor"
+        "Escolher fotos não mora no editor"
     );
     let h = cena_fotos([411.0, 914.0], "grade");
-    dentro(rect(&h, "button:choosePhotos"), [411.0, 914.0], "button:choosePhotos");
+    assert!(
+        !h.app.widgets.iter().any(|(id, _)| id == "button:choosePhotos"),
+        "Escolher fotos não mora na grade"
+    );
     let h = cena_fotos([411.0, 914.0], "presets");
     let textos = h.painted_text().join("\n");
     assert!(textos.contains("Predefinições"), "presets abre Predefinições, não o editor:\n{textos}");

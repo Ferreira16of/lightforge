@@ -367,55 +367,58 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     ) {
         let _ = app.run("view.timeline", json!({}));
     }
-    // rating: operator + stars
-    caption(ui, "Rating");
-    let op_label = match f.rating_op {
-        RatingOp::AtLeast => "≥",
-        RatingOp::Exactly => "=",
-        RatingOp::AtMost => "≤",
-    };
-    picker(
-        app,
-        ui,
-        "ratingOp",
-        op_label,
-        false,
-        [("≥  at least", "atLeast", RatingOp::AtLeast), ("=  exactly", "exactly", RatingOp::Exactly), ("≤  at most", "atMost", RatingOp::AtMost)]
-            .into_iter()
-            .map(|(l, k, op)| (l.to_string(), json!({"ratingOp": k}), f.rating_op == op))
-            .collect(),
-    );
-    if let Some(r) = crate::rating::Rating::new("filter", f.rating).automation_ids("filter:star").show(ui) {
-        filter(app, json!({"rating": r}));
-    }
-    ui.add_space(gap.section);
-
-    // flags: several can be on at once (any of them matches), as in Lightroom Classic
-    caption(ui, "Flag");
-    let chosen: Vec<Flag> = f.flags_shown().unwrap_or_default();
-    for (id, icon, flag, tip) in [
-        ("pick", Icon::FlagPick, Flag::Pick, "Picked"),
-        ("reject", Icon::FlagReject, Flag::Reject, "Rejected"),
-        ("none", Icon::Circle, Flag::None, "Unflagged"),
-    ] {
-        let on = chosen.contains(&flag);
-        let color = match flag {
-            Flag::Pick if on => t.pick,
-            Flag::Reject if on => t.reject,
-            _ => Color32::TRANSPARENT,
+    // v16: filtro por avaliação/marca fora no celular.
+    if !crate::mobile_shell::ocultar_avaliacao(ui.ctx()) {
+        // rating: operator + stars
+        caption(ui, "Rating");
+        let op_label = match f.rating_op {
+            RatingOp::AtLeast => "≥",
+            RatingOp::Exactly => "=",
+            RatingOp::AtMost => "≤",
         };
-        let icon = if on && flag == Flag::Pick { Icon::FlagPickFilled } else { icon };
-        if toggle(ui, id, on, tip, FilterGlyph::Icon { icon, tint: color }) {
-            // in the bar's order, so the chip reads the same whichever was clicked first
-            let names: Vec<String> = [Flag::Pick, Flag::Reject, Flag::None]
+        picker(
+            app,
+            ui,
+            "ratingOp",
+            op_label,
+            false,
+            [("≥  at least", "atLeast", RatingOp::AtLeast), ("=  exactly", "exactly", RatingOp::Exactly), ("≤  at most", "atMost", RatingOp::AtMost)]
                 .into_iter()
-                .filter(|x| if *x == flag { !on } else { chosen.contains(x) })
-                .map(|x| format!("{x:?}").to_lowercase())
-                .collect();
-            filter(app, json!({"flag": Value::Null, "flags": names}));
+                .map(|(l, k, op)| (l.to_string(), json!({"ratingOp": k}), f.rating_op == op))
+                .collect(),
+        );
+        if let Some(r) = crate::rating::Rating::new("filter", f.rating).automation_ids("filter:star").show(ui) {
+            filter(app, json!({"rating": r}));
         }
+        ui.add_space(gap.section);
+
+        // flags: several can be on at once (any of them matches), as in Lightroom Classic
+        caption(ui, "Flag");
+        let chosen: Vec<Flag> = f.flags_shown().unwrap_or_default();
+        for (id, icon, flag, tip) in [
+            ("pick", Icon::FlagPick, Flag::Pick, "Picked"),
+            ("reject", Icon::FlagReject, Flag::Reject, "Rejected"),
+            ("none", Icon::Circle, Flag::None, "Unflagged"),
+        ] {
+            let on = chosen.contains(&flag);
+            let color = match flag {
+                Flag::Pick if on => t.pick,
+                Flag::Reject if on => t.reject,
+                _ => Color32::TRANSPARENT,
+            };
+            let icon = if on && flag == Flag::Pick { Icon::FlagPickFilled } else { icon };
+            if toggle(ui, id, on, tip, FilterGlyph::Icon { icon, tint: color }) {
+                // in the bar's order, so the chip reads the same whichever was clicked first
+                let names: Vec<String> = [Flag::Pick, Flag::Reject, Flag::None]
+                    .into_iter()
+                    .filter(|x| if *x == flag { !on } else { chosen.contains(x) })
+                    .map(|x| format!("{x:?}").to_lowercase())
+                    .collect();
+                filter(app, json!({"flag": Value::Null, "flags": names}));
+            }
+        }
+        ui.add_space(gap.section);
     }
-    ui.add_space(gap.section);
 
     // colour labels
     caption(ui, "Label");
