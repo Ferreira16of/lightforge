@@ -323,3 +323,51 @@ Código: `lightcraft/` (clone raso, commit `d7516bd`).
   Link público: upload aguardando aprovação (cartão expirou sem
   resposta em 2026-12-30; nada foi enviado). NÃO provado no Galaxy
   A32 — aprovação é do Anthony no aparelho dele; segue 8/10.
+- v15 (2026-12-30, versionCode 15, 0.24.0-lightforge.15): Anthony
+  reprovou a v14 no A32 (05:11): "biblioteca tem botoes confusos;
+  recortar tá mt ruim; melhore exibição das partes; aquele negócio
+  pra arrastar pra cima nem funciona; aquele de avaliar a imagem e
+  tals, deixa tudo MELHOR E MAIS BONITO E 100% FUNCIONAL".
+  Causas achadas: (1) biblioteca — "…" mudo, funil mudo,
+  compartilhar mudo, pílula miúda de estrelas/flags + slider de
+  miniatura na grade, miniatura padrão de desktop 220dp (1–2 fotos
+  gigantes por linha); (2) recortar — alças só acertavam a 12dp do
+  centro (mira de mouse), desenho de ~12×3dp, painel de desktop sem
+  Aplicar/Cancelar; (3) folha — alça era pílula muda 96×32dp com
+  Sense::click(): arrastar literalmente não fazia nada (e, no
+  caminho, um bug novo: estado da folha gravado como i32 e lido
+  como u8 nunca mudava — corrigido e coberto por teste); (4)
+  avaliar — estrelas de ~19dp e flags de ~22dp apertadas com
+  zoom/antes-depois, culling sem estrelas junto dos botões.
+  Correções: biblioteca com Menu/Filtros nomeados (botão Menu
+  próprio: a barra do framework colapsa pra "…" em 76/86/96dp),
+  busca flexível, Escolher fotos no cabeçalho, grade quadrada
+  uniforme ~3 por linha, sem barra miúda na grade, folha espiada
+  baixa; barra da folha de 48dp com título + botão nomeado
+  Expandir/Recolher E arrasto vertical impreciso/diagonal (28dp
+  por passo, camada Foreground pra aba do dock não roubar o dedo);
+  avaliação no editor = fileira única de 7 células ≥48dp (5
+  estrelas + Escolher/Rejeitar com nome), Antes/Depois no topo;
+  culling com estrelas grandes + Rejeitar/Desfazer/Escolher de
+  56dp; recortar com alças de alvo 60dp (vence a mais perto),
+  cruzes grandes com contorno, chips de proporção 48dp
+  (Livre/Original/1:1/4:5/9:16/3:2/16:9), Cancelar/Aplicar de
+  56dp fixos (Cancelar restaura snapshot de entrada), resto atrás
+  de "Mais opções de recorte". Testes direcionados 9/9 (5 novos
+  v15: biblioteca, folha arrastar+botão, avaliar estrela/flag,
+  recortar alça diagonal+chips+cancelar, escolher fotos; +
+  biblioteca_vazia/editor_mobile/navegacao/aviso; suíte completa
+  não rodada), prints 411x914 e 360x740 em prints-v15/ conferidos
+  visualmente um a um (defeitos vistos e corrigidos: Menu "…",
+  grade 2 por linha, slider atrás da navegação no 360, contagem
+  do culling atrás do Fechar). cargo check aarch64 EXIT=0, .so
+  release perfil android 49.686.048 bytes. APK lightforge-v15.apk:
+  25.225.995 bytes, SHA256
+  9f8e98c3a0d1928fc342314ab6ba9dad97ad2674be3541ff2a5e038e12798daf,
+  applicationId br.ferreira.lightforge, versionCode 15 > 14,
+  mesma chave da v14 (cert 7381a2dc...c195 conferido nos dois
+  arquivos), assinatura v2/v3, zipalign -P 16 OK, ponte JNI OK —
+  atualiza por cima no papel. Link público (expira
+  2027-01-01T10:30Z): https://muse.ai/files/818581598005530/1187185070698710/xiepxo2kmo5krg0f3nibpg8m/lightforge-v15.apk
+  NÃO provado no Galaxy A32 nem em lab nesta rodada — aprovação é
+  do Anthony no aparelho dele; segue 8/10.

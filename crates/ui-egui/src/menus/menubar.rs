@@ -1472,7 +1472,10 @@ pub fn show_in_window(app: &mut LightcraftApp, ui: &mut egui::Ui, max_width: f32
     let keys = false;
     // (the panel's own height: not the row's, which this bar helps to size)
     let height = ui.max_rect().height().min(48.0);
-    let width = if max_width >= bar_width(ui) { max_width } else { MENU_MIN };
+    // Lightforge v15: a sala dada manda no colapsado — 48dp fixos
+    // viravam um "…" mudo no celular; com a sala de verdade (76dp na
+    // biblioteca) o título colapsado mostra "Menu" inteiro.
+    let width = if max_width >= bar_width(ui) { max_width } else { max_width.max(MENU_MIN) };
     let room = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(width, height));
     let (shown, record) = craft::ui::runtime::inspect::record(ui, egui::Id::unique("lc-menubar-inspect"), |ui| {
         let titles: Vec<MenuTitle<'_>> = bar
@@ -1484,7 +1487,7 @@ pub fn show_in_window(app: &mut LightcraftApp, ui: &mut egui::Ui, max_width: f32
             .collect();
         // The bar is placed in its room, so the titles that do not fit go into its "…" or "Menu" title. A measuring
         // or sizing run must never open a menu: disabled, its titles sense nothing.
-        MenuBar::new(crate::i18n::tr("Main menu").to_owned(), titles)
+        MenuBar::new(crate::i18n::tr("Menu").to_owned(), titles)
             .id_salt("in-window-menu-bar")
             .keyboard(keys)
             .enabled(!measuring(ui))
@@ -1531,6 +1534,34 @@ pub fn show_in_window(app: &mut LightcraftApp, ui: &mut egui::Ui, max_width: f32
         }
     }
     used
+}
+
+/// Botão "Menu" do celular (v15): a barra do framework colapsa pra
+/// um "…" mudo em qualquer largura de telefone (conferido em print:
+/// 76/86/96dp) — botão confuso. Aqui o botão tem nome e alvo de
+/// dedo, e abre os mesmos títulos/itens da barra, um nível abaixo.
+pub fn show_menu_button(app: &mut LightcraftApp, ui: &mut egui::Ui) {
+    let bar = menu_bar(app);
+    let mac = ui.ctx().os() == egui::os::OperatingSystem::Mac;
+    let clicked: Clicked = Default::default();
+    let resp = ui.add_sized(
+        [76.0, 48.0],
+        egui::Button::new(egui::RichText::new(crate::i18n::tr("Menu")).size(15.0)).corner_radius(12.0),
+    );
+    crate::widgets::register_response("menu:all", resp.rect, &resp);
+    egui::Popup::menu(&resp).show(|ui| {
+        for (title, items) in &bar {
+            ui.menu_button(crate::i18n::tr(title), |ui| nodes_ui(ui, items, mac, &clicked, 1));
+        }
+    });
+    if let Some((id, params)) = clicked.into_inner() {
+        let r = run_item(app, &id, params);
+        if let Err(e) = r
+            && says_why_it_refused(app, &id)
+        {
+            app.toast(ui.ctx(), e);
+        }
+    }
 }
 
 /// View ▸ Appearance ▸ Loupe Background (also the right-click menu around the photo): one checkable item per colour.

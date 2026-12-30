@@ -42,12 +42,23 @@ const ZOOM_MENU: &[(&str, Zoom)] = &[
 pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     let t = Tokens::get(ui.ctx());
     let gap = craft::ui::runtime::env::Env::of(ui).tokens.space.gap;
+    // v15: na foto, no celular, a barra de baixo é SÓ avaliar —
+    // estrelas e marcas grandes e rotuladas (ver
+    // `barra_avaliacao_movel`). A pílula de desktop (estrela de 19dp,
+    // flag de 22dp, zoom "Ajustar" do lado) era o "negócio de avaliar
+    // a imagem" que o Anthony reprovou: pequeno, mudo e apertado.
+    let avaliar_movel = (crate::mobile_shell::bottom_nav(ui.ctx()) || crate::mobile_shell::phone_landscape(ui.ctx()))
+        && matches!(app.ui.view, ViewMode::Detail | ViewMode::Compare | ViewMode::Survey);
     egui::Panel::bottom("bottom_bar")
-        .exact_size(t.bottom_bar_h)
+        .exact_size(if avaliar_movel { 49.0 } else { t.bottom_bar_h })
         .frame(egui::Frame::NONE.fill(t.chrome).inner_margin(egui::Margin::symmetric(craft::theme::Space::S12.px() as i8, 0)))
         .show(ui, |ui| {
             crate::widgets::announce_region(ui, egui::accesskit::Role::Toolbar, crate::i18n::tr("Bottom bar"));
             let full = ui.max_rect();
+            if avaliar_movel {
+                barra_avaliacao_movel(app, ui, full);
+                return;
+            }
             let compact_zoom = full.width() < 360.0;
             // Celular: sem segunda janela nem menu de modos — a
             // navegação inferior já diz onde a pessoa está. Sobram
@@ -98,6 +109,92 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
             };
             centre(app, ui, full, left_end + 12.0, right_start - 12.0);
         });
+}
+
+/// Avaliar no celular (v15): cinco estrelas grandes + Escolher/Rejeitar
+/// rotulados, cada célula com alvo de dedo de verdade (≥48dp em 360dp
+/// de largura: 7 células × ~49dp). Tocar na estrela atual limpa a
+/// avaliação; tocar na marca ativa limpa a marca (o círculo mudo de
+/// "sem marcação" da pílula antiga saiu — era um dos confusos).
+/// Antes/depois mora na barra da foto; zoom é pinça/toque na foto.
+fn barra_avaliacao_movel(app: &mut LightcraftApp, ui: &mut egui::Ui, full: Rect) {
+    let t = Tokens::get(ui.ctx());
+    ui.painter().hline(full.x_range(), full.top() + 0.5, egui::Stroke::new(1.0, t.divider));
+    let active = app.session.active().and_then(|id| app.session.catalog.photo(id).cloned());
+    let rating = active.as_ref().map(|p| p.rating).unwrap_or(0);
+    let flag = active.as_ref().map(|p| p.flag).unwrap_or_default();
+    let celulas = 7.0;
+    let cell_w = ((full.width()) / celulas).min(72.0);
+    let x0 = full.center().x - cell_w * celulas / 2.0;
+    let celula = |i: usize| Rect::from_min_size(pos2(x0 + cell_w * i as f32, full.top()), vec2(cell_w, full.height()));
+    // Estrelas
+    for n in 1..=5u8 {
+        let rect = celula(usize::from(n - 1));
+        let resp = ui.interact(rect, egui::Id::unique(("lightforge-estrela", n)), egui::Sense::click());
+        crate::widgets::register_response(format!("star:bottom:{n}"), rect, &resp);
+        resp.widget_info(|| {
+            egui::WidgetInfo::selected(
+                egui::accesskit::Role::Button,
+                active.is_some(),
+                rating >= n,
+                format!("{} {n}", crate::i18n::tr("Rating")),
+            )
+        });
+        if resp.is_pointer_button_down_on() {
+            ui.painter().rect_filled(rect.shrink(4.0), 12.0, t.pressed);
+        }
+        let cheia = rating >= n;
+        paint(
+            ui.painter(),
+            Rect::from_center_size(rect.center(), vec2(32.0, 32.0)),
+            if cheia { Icon::StarFilled } else { Icon::Star },
+            if cheia { t.star } else { t.icon },
+        );
+        if resp.clicked() && active.is_some() {
+            let novo = if rating == n { 0 } else { n };
+            let mut params = json!({"rating": novo});
+            crate::panels::compare::target_active(app, &mut params);
+            let _ = app.run("photo.rate", params);
+        }
+    }
+    // Marcas: Escolher / Rejeitar, ícone + nome (nunca só cor).
+    for (i, id, icon, f, rotulo, cor) in [
+        (5usize, "pick", Icon::FlagPick, Flag::Pick, "Pick", t.pick),
+        (6usize, "reject", Icon::FlagReject, Flag::Reject, "Reject", t.reject),
+    ] {
+        let rect = celula(i);
+        let resp = ui.interact(rect, egui::Id::unique(("lightforge-marca", id)), egui::Sense::click());
+        crate::widgets::register_response(format!("flag:{id}"), rect, &resp);
+        let on = flag == f;
+        resp.widget_info(|| {
+            egui::WidgetInfo::selected(egui::accesskit::Role::Button, active.is_some(), on, crate::i18n::tr(rotulo))
+        });
+        if on {
+            ui.painter().rect_filled(rect.shrink2(vec2(3.0, 6.0)), 12.0, cor);
+        } else if resp.is_pointer_button_down_on() {
+            ui.painter().rect_filled(rect.shrink(4.0), 12.0, t.pressed);
+        }
+        let ink = if on { t.canvas } else { cor };
+        paint(
+            ui.painter(),
+            Rect::from_center_size(pos2(rect.center().x, rect.top() + 22.0), vec2(22.0, 22.0)),
+            if on && f == Flag::Pick { Icon::FlagPickFilled } else { icon },
+            ink,
+        );
+        ui.painter().text(
+            pos2(rect.center().x, rect.bottom() - 13.0),
+            egui::Align2::CENTER_CENTER,
+            crate::i18n::tr(rotulo),
+            t.semibold(11.0),
+            if on { t.canvas } else { t.text_label },
+        );
+        if resp.clicked() && active.is_some() {
+            let destino = if on { "none" } else { id };
+            let mut params = json!({"flag": destino});
+            crate::panels::compare::target_active(app, &mut params);
+            let _ = app.run("photo.flag", params);
+        }
+    }
 }
 
 fn second_window_button(app: &mut LightcraftApp, ui: &mut egui::Ui) {

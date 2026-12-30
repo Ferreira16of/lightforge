@@ -706,7 +706,9 @@ fn transform_row(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &lightcraft_deve
             for (id, icon, label, command) in BUTTONS {
                 let on = (id == "cropFlipH" && d.crop.flip_h) || (id == "cropFlipV" && d.crop.flip_v);
                 let tip = shortcut_tip(app, ui, label, command);
-                let button = crate::widgets::icon_button_filled(ui, id, icon, egui::vec2(width, 24.0), on, true, &tip);
+                // Celular: girar/espelhar com alvo de dedo (48dp), não os 24dp do desktop.
+                let altura = if crate::mobile_shell::single_panel(ui.ctx()) { 48.0 } else { 24.0 };
+                let button = crate::widgets::icon_button_filled(ui, id, icon, egui::vec2(width, altura), on, true, &tip);
                 if aspect_real(ui) {
                     crate::widgets::register_response(format!("button:{id}"), button.rect, &button);
                     if button.clicked() {
@@ -975,11 +977,200 @@ fn manual_block(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &lightcraft_devel
     ui.add_space(GAP);
 }
 
+/// Foto do recorte ao entrar na ferramenta no celular, para o
+/// Cancelar voltar exatamente a ela (retângulo, ângulo, proporção e
+/// espelhos). Limpa ao sair do Recortar (ver `right::show`).
+fn snapshot_key() -> egui::Id {
+    egui::Id::unique("lightforge-crop-snapshot")
+}
+
+pub(super) fn limpar_snapshot(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.remove::<(u64, lightcraft_develop::Crop)>(snapshot_key()));
+}
+
+/// Cabeçalho fixo do Recortar no celular (v15), fora da rolagem:
+/// proporções em chips grandes e Aplicar/Cancelar grandes. Antes era
+/// o painel de desktop inteiro numa folha: menu de proporção de 24dp
+/// com cadeado e troca mudos, sem Aplicar nem Cancelar — "recortar
+/// tá mt ruim". O resto (endireitar, girar, geometria) rola abaixo;
+/// o avançado mora atrás de "Mais opções de recorte".
+pub(super) fn cabecalho_movel(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
+    let t = Tokens::get(ui.ctx());
+    let d = app.session.develop_of(id).unwrap_or_default();
+    // Snapshot da entrada: primeira vez nesta foto/ferramenta.
+    let snapshot = ui.data(|data| data.get_temp::<(u64, lightcraft_develop::Crop)>(snapshot_key()));
+    if snapshot.as_ref().is_none_or(|(foto, _)| *foto != id.0) {
+        ui.data_mut(|data| data.insert_temp(snapshot_key(), (id.0, d.crop.clone())));
+    }
+    let snapshot = snapshot.filter(|(foto, _)| *foto == id.0).map(|(_, c)| c).unwrap_or_else(|| d.crop.clone());
+
+    // Chips de proporção: nome = resultado (4:5 é retrato, 16:9 é
+    // paisagem), sem depender da orientação atual da foto.
+    let original = app.session.catalog.photo(id).map(|p| {
+        let (w, h) = (p.width.max(1) as f64, p.height.max(1) as f64);
+        if d.orientation.swaps_axes() { h / w } else { w / h }
+    });
+    let rotulo_atual = picked_label(app)
+        .unwrap_or_else(|| aspect_label(app.crop_tool_aspect(), original, &app.session.crop_aspects.custom));
+    let aspecto_atual = app.crop_tool_aspect();
+    let chips: [(&str, &str, Option<(f64, f64)>); 7] = [
+        ("free", "Free", None),
+        ("original", "Original", None),
+        ("1x1", "1:1", Some((1.0, 1.0))),
+        ("4x5", "4:5", Some((4.0, 5.0))),
+        ("9x16", "9:16", Some((9.0, 16.0))),
+        ("3x2", "3:2", Some((3.0, 2.0))),
+        ("16x9", "16:9", Some((16.0, 9.0))),
+    ];
+    egui::Frame::NONE.inner_margin(egui::Margin::symmetric(8, 4)).show(ui, |ui| {
+        egui::ScrollArea::horizontal().id_salt("lightforge-chips-proporcao").auto_shrink([false, true]).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                for (chave, rotulo, proporcao) in chips {
+                    let selecionado = match proporcao {
+                        None => rotulo_atual == rotulo,
+                        Some((w, h)) => aspecto_atual.is_some_and(|(aw, ah)| {
+                            let r = f64::from(aw) / f64::from(ah.max(1));
+                            (r - w / h).abs() / (w / h) < 0.004
+                        }),
+                    };
+                    let texto = if proporcao.is_none() { crate::i18n::tr(rotulo).to_string() } else { rotulo.to_string() };
+                    let largura = (texto.chars().count() as f32 * 9.0 + 34.0).clamp(72.0, 130.0);
+                    let botao = egui::Button::new(
+                        egui::RichText::new(&texto).font(t.semibold(15.0)).color(if selecionado { t.on_accent } else { t.text_label }),
+                    )
+                    .fill(if selecionado { t.accent } else { t.inset })
+                    .stroke(egui::Stroke::new(1.0, if selecionado { t.accent } else { t.button_border }))
+                    .corner_radius(24.0)
+                    .min_size(egui::vec2(largura, 48.0));
+                    let resp = ui.add(botao);
+                    crate::widgets::register_response(format!("chip:cropAspect:{chave}"), resp.rect, &resp);
+                    if resp.clicked() && aspect_real(ui) {
+                        let payload = match proporcao {
+                            None => json!({"aspect": chave}),
+                            Some((w, h)) => json!({"aspect": [w, h], "orientation": "given"}),
+                        };
+                        if app.run("crop.aspect", payload).is_ok() {
+                            app.set_picked_aspect(match chave {
+                                "free" | "original" => None,
+                                _ => Some(crate::state::PickedAspect::Builtin(chave.to_string())),
+                            });
+                        }
+                    }
+                }
+            });
+        });
+    });
+
+    // Aplicar / Cancelar grandes, sempre visíveis.
+    egui::Frame::NONE.inner_margin(egui::Margin::symmetric(12, 6)).show(ui, |ui| {
+        let largura = (ui.available_width() - 10.0) / 2.0;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 10.0;
+            let cancelar = egui::Button::new(
+                egui::RichText::new(crate::i18n::tr("Cancel")).font(t.semibold(16.0)).color(t.text),
+            )
+            .fill(t.button)
+            .stroke(egui::Stroke::new(1.0, t.button_border))
+            .corner_radius(14.0)
+            .min_size(egui::vec2(largura, 56.0));
+            let resp = ui.add(cancelar);
+            crate::widgets::register_response("button:cropCancel", resp.rect, &resp);
+            if resp.clicked() && aspect_real(ui) {
+                // Volta ao recorte da entrada, na ordem que não refaz
+                // o retângulo por cima: proporção, depois retângulo/
+                // ângulo, depois espelhos.
+                if d.crop != snapshot {
+                    match snapshot.aspect {
+                        Some((w, h)) => {
+                            let _ = app.run(
+                                "crop.aspect",
+                                json!({"aspect": [f64::from(w) / 100.0, f64::from(h) / 100.0], "orientation": "given"}),
+                            );
+                        }
+                        None => {
+                            let _ = app.run("crop.aspect", json!({"aspect": "free"}));
+                        }
+                    }
+                    let r = snapshot.geometry.rect;
+                    let _ = app.run("crop.set", json!({"rect": [r.x0, r.y0, r.x1, r.y1], "angle": snapshot.geometry.angle}));
+                    let agora = app.session.develop_of(id).unwrap_or_default();
+                    if agora.crop.flip_h != snapshot.flip_h {
+                        let _ = app.run("photo.flipHorizontal", json!({}));
+                    }
+                    if agora.crop.flip_v != snapshot.flip_v {
+                        let _ = app.run("photo.flipVertical", json!({}));
+                    }
+                }
+                limpar_snapshot(ui.ctx());
+                app.ui.right = crate::state::RightPanel::Edit;
+                ui.ctx().request_repaint();
+            }
+            let aplicar = egui::Button::new(
+                egui::RichText::new(crate::i18n::tr("Apply")).font(t.semibold(16.0)).color(t.on_accent),
+            )
+            .fill(t.accent)
+            .corner_radius(14.0)
+            .min_size(egui::vec2(largura, 56.0));
+            let resp = ui.add(aplicar);
+            crate::widgets::register_response("button:cropApply", resp.rect, &resp);
+            if resp.clicked() && aspect_real(ui) {
+                // O recorte já vale ao vivo no engine; Aplicar confirma
+                // e volta pro Editar, como o Done do desktop.
+                limpar_snapshot(ui.ctx());
+                app.ui.right = crate::state::RightPanel::Edit;
+                ui.ctx().request_repaint();
+            }
+        });
+    });
+}
+
 /// The Crop and Geometry panels for photo `id`: the aspect ratio and its lock, the angle, the turn and flip buttons,
 /// the overlay and how a drag moves, and under Geometry the Upright menu, where Guided starts drawing guides on the
 /// photo and any other mode stops it, and the manual adjustments.
 pub(super) fn crop(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
     let d = app.session.develop_of(id).unwrap_or_default();
+    if crate::mobile_shell::single_panel(ui.ctx()) {
+        // Celular (v15): uma coisa por vez. Chips + Aplicar/Cancelar
+        // estão fixos no cabeçalho; aqui rola o essencial (endireitar,
+        // girar/espelhar, redefinir) e o avançado fica atrás de um
+        // botão nomeado, não despejado na tela.
+        ui.add_space(craft::theme::Space::S16.px());
+        straighten_block(app, ui, id, &d);
+        ui.add_space(craft::theme::Space::S16.px());
+        transform_row(app, ui, &d);
+        ui.add_space(craft::theme::Space::S16.px());
+        block(ui, |ui| {
+            let items = [Btn { id: "cropResetMobile", label: "Reset", active: false, hint: None }];
+            if button_row(ui, &items) == Some(0) {
+                let _ = app.run("crop.reset", json!({}));
+            }
+        });
+        ui.add_space(craft::theme::Space::S16.px());
+        let mais_key = egui::Id::unique("lightforge-crop-mais-opcoes");
+        let mais = ui.data(|data| data.get_temp::<bool>(mais_key)).unwrap_or(false);
+        block(ui, |ui| {
+            let items = [Btn { id: "cropMoreOptions", label: "More crop options", active: mais, hint: None }];
+            if button_row(ui, &items) == Some(0) {
+                ui.data_mut(|data| data.insert_temp(mais_key, !mais));
+                ui.ctx().request_repaint();
+            }
+        });
+        if mais {
+            ui.add_space(craft::theme::Space::S16.px());
+            ratio_block(app, ui, id, &d);
+            ui.add_space(craft::theme::Space::S16.px());
+            overlay_block(app, ui, id);
+            ui.add_space(craft::theme::Space::S16.px());
+            divider(ui);
+            padded(ui, |ui| crate::crop_suggestions::show(app, ui, id));
+            divider(ui);
+            geometry_block(app, ui, &d);
+            manual_block(app, ui, &d);
+        }
+        ui.add_space(craft::theme::Space::S16.px());
+        return;
+    }
     heading(app, ui);
     ui.add_space(craft::ui::runtime::env::Env::of(ui).tokens.space.gap.tight);
     ratio_block(app, ui, id, &d);

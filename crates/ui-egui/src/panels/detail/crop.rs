@@ -111,11 +111,27 @@ pub(super) fn crop_overlay(
     }
     // handles: 0..3 corners, 4..7 edges (top, right, bottom, left)
     let handles: Vec<Pos2> = (0..8).map(|i| if i < 4 { pts[i] } else { lerp(pts[i - 4], pts[(i - 3) % 4], 0.5) }).collect();
+    // Alças desenhadas do tamanho do dedo no celular (v15): cruz
+    // grande com contorno escuro, visível sobre qualquer foto — a de
+    // 12×3dp do desktop sumia na tela do A32. O acerto é de 30dp de
+    // raio (ver `raio_alca`); o desenho anuncia onde pousar.
+    let movel = crate::mobile_shell::single_panel(ui.ctx());
     for (i, h) in handles.iter().enumerate() {
-        register(ui, format!("cropHandle:{i}"), Rect::from_center_size(*h, vec2(14.0, 14.0)));
-        let s = if i < 4 { 12.0 } else { 9.0 };
-        p.rect_filled(Rect::from_center_size(*h, vec2(s, 3.0)), 0.0, t.photo_mark);
-        p.rect_filled(Rect::from_center_size(*h, vec2(3.0, s)), 0.0, t.photo_mark);
+        let alvo = if movel { 60.0 } else { 14.0 };
+        register(ui, format!("cropHandle:{i}"), Rect::from_center_size(*h, vec2(alvo, alvo)));
+        let (s, espessura) = if movel {
+            (if i < 4 { 32.0 } else { 24.0 }, 5.0)
+        } else if i < 4 {
+            (12.0, 3.0)
+        } else {
+            (9.0, 3.0)
+        };
+        if movel {
+            p.rect_filled(Rect::from_center_size(*h, vec2(s + 4.0, espessura + 4.0)), 2.0, t.shade(180));
+            p.rect_filled(Rect::from_center_size(*h, vec2(espessura + 4.0, s + 4.0)), 2.0, t.shade(180));
+        }
+        p.rect_filled(Rect::from_center_size(*h, vec2(s, espessura)), 0.0, t.photo_mark);
+        p.rect_filled(Rect::from_center_size(*h, vec2(espessura, s)), 0.0, t.photo_mark);
     }
     // the keyboard: each handle (and the box itself) a stand-in Tab reaches and the arrows move
     if crop_keys(app, ui, map, &handles, &pts, d, frame) {
@@ -179,8 +195,27 @@ impl CropView<'_> {
         self.d.crop.geometry.rect.contains(Point::new(s.x.clamp(-1.0, 2.0), s.y))
     }
 
+    /// Raio de acerto da alça: 12dp é mira de mouse. No celular o dedo
+    /// pousa impreciso e a 13dp do canto o gesto virava girar/mover —
+    /// "recortar tá mt ruim" (A32, v14). 30dp de raio = alvo de 60dp,
+    /// e a alça MAIS PERTO vence quando duas disputam o dedo.
+    fn raio_alca(&self) -> f32 {
+        if crate::mobile_shell::single_panel(self.ui.ctx()) { 30.0 } else { 12.0 }
+    }
+
+    fn alca_mais_perto(&self, q: Pos2) -> Option<usize> {
+        let raio = self.raio_alca();
+        self.handles
+            .iter()
+            .enumerate()
+            .map(|(i, h)| (i, h.distance(q)))
+            .filter(|(_, d)| *d < raio)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(i, _)| i)
+    }
+
     fn near_handle(&self, q: Pos2) -> bool {
-        self.handles.iter().any(|h| h.distance(q) < 12.0)
+        self.alca_mais_perto(q).is_some()
     }
 
     fn rotating(&self) -> bool {
@@ -201,7 +236,7 @@ impl CropView<'_> {
             _ => None,
         };
         let rotating = self.rotating();
-        let near = held.or_else(|| self.handles.iter().position(|h| h.distance(q) < 12.0)).filter(|_| !rotating);
+        let near = held.or_else(|| self.alca_mais_perto(q)).filter(|_| !rotating);
         let inside = self.inside(q);
         let cursor = if matches!(self.app.gesture, Some(Gesture::CropNewBox { .. })) {
             egui::CursorIcon::Crosshair
@@ -251,7 +286,7 @@ impl CropView<'_> {
             let c = if self.lr { self.map.screen(Point::new(0.5, 0.5)) + self.pan } else { crop_overlay_centre(&self.pts) };
             Gesture::CropRotate { start_angle: d.crop.geometry.angle, last: (q - c).angle(), turn: 0.0, pivot: c, start_rect: d.crop.geometry.rect }
         };
-        let gesture = match self.handles.iter().position(|h| h.distance(q) < 12.0) {
+        let gesture = match self.alca_mais_perto(q) {
             Some(handle) => Gesture::CropHandle { handle: handle as u8, start: d.crop.geometry.rect, angle: d.crop.geometry.angle },
             None if self.inside(q) => {
                 if self.lr {

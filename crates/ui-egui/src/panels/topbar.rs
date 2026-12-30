@@ -63,14 +63,14 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
                 let menus_right = full.left() + 140.0 + crate::menubar::bar_width(ui) + 24.0;
                 sw = sw.min(2.0 * (bar.center().x - menus_right)).max(190.0);
             }
-            // Compacto (celular): biblioteca + menu à esquerda, busca
-            // flexível no meio, filtro e compartilhar à direita — todos
-            // com alvo de 48dp. Importar não mora aqui: é o botão
-            // primário do dock de ações (duplicar o + na barra era o
-            // desenho apertado e truncado da v8 em 360dp).
+            // Compacto (celular, v15): Menu nomeado à esquerda, busca
+            // flexível no meio, Filtros nomeado à direita — três coisas,
+            // todas com nome e alvo de dedo. O "…" mudo, o funil mudo e
+            // o compartilhar mudo eram os botões confusos da biblioteca;
+            // exportar mora na foto, importar no dock de ações.
             let sr = if compact {
-                let left = full.left() + 60.0;
-                let right = (full.right() - 100.0).min(left + 420.0).max(left + 72.0);
+                let left = full.left() + 94.0;
+                let right = (full.right() - 104.0).min(left + 420.0).max(left + 72.0);
                 Rect::from_min_max(pos2(left, full.center().y - 20.0), pos2(right, full.center().y + 20.0))
             } else {
                 Rect::from_center_size(pos2(bar.center().x, full.center().y), vec2(sw, 28.0))
@@ -110,12 +110,14 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
 
 /// Sidebar toggle, back/forward and, without a native menu bar, the in-window menus.
 fn nav_buttons(app: &mut LightcraftApp, ui: &mut egui::Ui, search_left: f32, compact: bool) {
-    // Compacto (biblioteca): só o menu. O botão de painel lateral
-    // duplicava o destino Biblioteca da navegação inferior.
+    // Compacto (biblioteca): só o menu, com largura pro título
+    // "Menu" inteiro (48dp virava um "…" mudo — botão confuso, v15).
+    // O botão de painel lateral duplicava o destino Biblioteca da
+    // navegação inferior.
     if compact {
         ui.horizontal_centered(|ui| {
             if !app.native_menu {
-                crate::menubar::show_in_window(app, ui, 56.0);
+                crate::menubar::show_menu_button(app, ui);
             }
         });
         return;
@@ -172,6 +174,28 @@ fn photo_bar(app: &mut LightcraftApp, ui: &mut egui::Ui, t: &Tokens, full: Rect)
     let galley = ui.painter().layout_no_wrap(label.to_string(), t.semibold(15.0), t.on_accent);
     let export_w = galley.size().x + 52.0;
     let export_rect = Rect::from_min_size(pos2(full.right() - export_w, full.center().y - 20.0), vec2(export_w, 40.0));
+    // Antes/Depois ao lado do Exportar (v15): saiu da barra de baixo,
+    // que virou só avaliar (estrelas/marcas grandes). Ícone grande,
+    // alvo de 48dp, aceso quando ligado — e nome no leitor de tela.
+    let ba_rect = Rect::from_min_size(pos2(export_rect.left() - 52.0, full.center().y - 24.0), vec2(48.0, 48.0));
+    let ba = ui.interact(ba_rect, egui::Id::unique("topbar-before-after"), egui::Sense::click());
+    crate::widgets::register_response("topbar:beforeAfter", ba_rect, &ba);
+    let ba_on = app.ui.before_after.is_layout();
+    ba.widget_info(|| {
+        egui::WidgetInfo::selected(egui::accesskit::Role::Button, true, ba_on, crate::i18n::tr("Before/After"))
+    });
+    if ba_on || ba.is_pointer_button_down_on() {
+        ui.painter().rect_filled(ba_rect.shrink(3.0), 12.0, if ba_on { t.tool_active } else { t.pressed });
+    }
+    paint(
+        ui.painter(),
+        Rect::from_center_size(ba_rect.center(), vec2(24.0, 24.0)),
+        Icon::BeforeAfter,
+        if ba_on { t.accent } else { t.text },
+    );
+    if ba.clicked() {
+        let _ = app.run("view.beforeAfter", json!({}));
+    }
     let has_photo = app.session.active().is_some();
     let export = ui.interact(export_rect, egui::Id::unique("topbar-export"), egui::Sense::click());
     crate::widgets::register_response("topbar:export", export_rect, &export);
@@ -206,7 +230,7 @@ fn photo_bar(app: &mut LightcraftApp, ui: &mut egui::Ui, t: &Tokens, full: Rect)
         .map(|photo| photo.file_name.clone())
         .unwrap_or_default();
     if !name.is_empty() {
-        let room = (export_rect.left() - back_rect.right() - 16.0).max(0.0);
+        let room = (ba_rect.left() - back_rect.right() - 16.0).max(0.0);
         let mut shown = name.clone();
         let mut galley = ui.painter().layout_no_wrap(shown.clone(), t.semibold(15.0), t.text);
         while galley.size().x > room && shown.chars().count() > 8 {
@@ -261,9 +285,42 @@ fn search_field(app: &mut LightcraftApp, ui: &mut egui::Ui, _t: &Tokens, sr: Rec
 }
 
 /// The filter icon beside the search field, with the active-filter badge.
+/// No compacto (v15) é um botão nomeado "Filtros" — funil mudo era
+/// botão confuso; o selo com a contagem continua.
 fn filter_button(app: &mut LightcraftApp, ui: &mut egui::Ui, t: &Tokens, sr: Rect, compact: bool) {
-    // filter icon right of the search field (48dp de alvo no compacto)
-    let (offset, side) = if compact { (28.0, 48.0) } else { (24.0, 40.0) };
+    if compact {
+        let filtering = app.session.filter != Default::default() || app.ui.filter_bar;
+        let active = lightcraft_engine::filter_chips(&app.session.filter, &app.session.catalog).len();
+        let fr = Rect::from_min_size(pos2(sr.right() + 8.0, sr.center().y - 24.0), vec2(92.0, 48.0));
+        let resp = ui.interact(fr, egui::Id::unique(("top", "filter")), egui::Sense::click());
+        crate::widgets::register_response("icon:filter", fr, &resp);
+        resp.widget_info(|| {
+            egui::WidgetInfo::selected(egui::accesskit::Role::Button, true, filtering, crate::i18n::tr("Filters"))
+        });
+        let fill = if filtering { t.tool_active } else if resp.is_pointer_button_down_on() { t.pressed } else { t.button };
+        ui.painter().rect_filled(fr.shrink2(vec2(0.0, 4.0)), 12.0, fill);
+        ui.painter().rect_stroke(fr.shrink2(vec2(0.0, 4.0)), 12.0, egui::Stroke::new(1.0, t.button_border), egui::StrokeKind::Inside);
+        let ink = if filtering { t.accent } else { t.text };
+        paint(ui.painter(), Rect::from_center_size(pos2(fr.left() + 20.0, fr.center().y), vec2(18.0, 18.0)), Icon::Filter, ink);
+        ui.painter().text(
+            pos2(fr.left() + 34.0, fr.center().y),
+            egui::Align2::LEFT_CENTER,
+            crate::i18n::tr("Filters"),
+            t.semibold(14.0),
+            ink,
+        );
+        if active > 0 {
+            let c = fr.right_top() + vec2(-4.0, 6.0);
+            ui.painter().circle_filled(c, 8.0, t.accent);
+            ui.painter().text(c, Align2::CENTER_CENTER, active.to_string(), t.semibold(10.0), t.canvas);
+        }
+        if resp.clicked() {
+            let _ = app.run("view.filterBar", json!({}));
+        }
+        return;
+    }
+    // filter icon right of the search field
+    let (offset, side) = (24.0, 40.0);
     let fr = Rect::from_center_size(pos2(sr.right() + offset, sr.center().y), vec2(side, side));
     let filtering = app.session.filter != Default::default() || app.ui.filter_bar;
     // badge: how many filters are on, even with the filter bar closed
@@ -362,10 +419,10 @@ fn right_icons(app: &mut LightcraftApp, ui: &mut egui::Ui, t: &Tokens, full: Rec
         if id == "cloud" && !warn {
             continue;
         }
-        // Compacto: só compartilhar (e o aviso de salvamento) na barra.
-        // Importar é o primário do dock de ações; ajuda/comunidade/
-        // atividade moram no menu e na navegação inferior.
-        if compact && !matches!(id, "share" | "cloud") {
+        // Compacto (v15): nenhum ícone mudo na barra da biblioteca —
+        // só o aviso de salvamento, quando existe. Exportar nomeado
+        // mora na barra da foto; importar é o primário do dock.
+        if compact && id != "cloud" {
             continue;
         }
         // Lightforge (Android): sem botao da comunidade ArtCraft.

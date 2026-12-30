@@ -1617,6 +1617,35 @@ impl DockPanels<Panel> for Content<'_> {
             return;
         }
         let app = &mut *self.app;
+        // Folha inferior (v15): o conteúdo começa abaixo da barra da
+        // folha (alça + Expandir/Recolher, desenhada por cima no topo
+        // dela). Sem este recuo a barra cobria a primeira linha do
+        // painel — chips do editor, título da biblioteca.
+        let mut folha_ui;
+        let folha_rect = ui.ctx().data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("lightforge-sheet-rect")));
+        let ui = if *panel != Panel::Canvas
+            && crate::mobile_shell::bottom_sheet(ui.ctx())
+            && folha_rect.is_some_and(|folha| {
+                let rect = ui.max_rect();
+                // Só o corpo que mora NA folha recua (flyout/painel
+                // flutuante com o mesmo topo não é a folha).
+                (rect.bottom() - folha.bottom()).abs() < 2.0 && rect.top() >= folha.top() - 2.0 && rect.top() < folha.top() + 96.0
+            }) {
+            let rect = ui.max_rect();
+            let folha = folha_rect.unwrap_or(rect);
+            // Recuo exato: conteúdo começa onde a barra termina,
+            // descontando a faixa de aba que o dock já reservou.
+            let recuo = (folha.top() + SHEET_HANDLE_H - rect.top()).clamp(0.0, SHEET_HANDLE_H);
+            let recuado = egui::Rect::from_min_max(
+                egui::pos2(rect.left(), (rect.top() + recuo).min(rect.bottom())),
+                rect.max,
+            );
+            folha_ui = ui.new_child(egui::UiBuilder::new().id_salt(("lightforge-sheet-body", panel.id())).max_rect(recuado));
+            folha_ui.set_clip_rect(recuado);
+            &mut folha_ui
+        } else {
+            ui
+        };
         match panel {
             // The photo view's group is the host's (`group_view`).
             Panel::Canvas => {}
@@ -1786,14 +1815,42 @@ fn sheet_state(ctx: &egui::Context) -> crate::mobile_layout::SheetState {
     }
 }
 
-fn cycle_sheet_state(ctx: &egui::Context) {
+/// Altura da barra da folha (v15): alça + título + botão
+/// Expandir/Recolher, reservada DENTRO da altura da folha — o conteúdo
+/// do painel começa abaixo dela, nada fica escondido atrás da barra.
+pub(crate) const SHEET_HANDLE_H: f32 = 48.0;
+
+pub(crate) fn set_sheet_state(ctx: &egui::Context, state: crate::mobile_layout::SheetState) {
     use crate::mobile_layout::SheetState;
-    let next = match sheet_state(ctx) {
-        SheetState::Peek => 1,
-        SheetState::Half => 2,
-        SheetState::Expanded => 0,
+    let value: u8 = match state {
+        SheetState::Peek => 0,
+        SheetState::Half => 1,
+        SheetState::Expanded => 2,
     };
-    ctx.data_mut(|d| d.insert_temp(sheet_state_key(), next));
+    ctx.data_mut(|d| d.insert_temp(sheet_state_key(), value));
+    ctx.request_repaint();
+}
+
+/// Um passo da folha: `+1` expande (espiada → metade → expandida),
+/// `-1` recolhe. Nas pontas fica onde está.
+fn step_sheet_state(ctx: &egui::Context, passo: i32) {
+    use crate::mobile_layout::SheetState;
+    let atual = match sheet_state(ctx) {
+        SheetState::Peek => 0,
+        SheetState::Half => 1,
+        SheetState::Expanded => 2,
+    };
+    let proximo = (atual + passo).clamp(0, 2);
+    if proximo != atual {
+        set_sheet_state(
+            ctx,
+            match proximo {
+                0 => SheetState::Peek,
+                2 => SheetState::Expanded,
+                _ => SheetState::Half,
+            },
+        );
+    }
 }
 
 /// O workspace desenhado na janela estreita, ou `None` no arranjo normal.
@@ -1801,8 +1858,8 @@ fn cycle_sheet_state(ctx: &egui::Context) {
 /// limitada para não matar a foto no celular pequeno). Paisagem de celular:
 /// foto + painel lateral de 264dp. Os outros painéis ficam escondidos com
 /// o lugar de origem deles; o layout salvo nunca é alterado (read-only).
-/// O segundo valor é o topo da folha (para a alça), quando há folha.
-fn responsive_workspace(app: &crate::LightcraftApp, ui: &egui::Ui) -> Option<(Workspace, Option<f32>)> {
+/// O segundo valor é o topo da folha + o título da barra dela, quando há folha.
+fn responsive_workspace(app: &crate::LightcraftApp, ui: &egui::Ui) -> Option<(Workspace, Option<(f32, &'static str)>)> {
     use crate::mobile_layout::FormFactor;
     let plan = crate::mobile_shell::plan_for(ui.ctx());
     let body = ui.available_rect_before_wrap();
@@ -1832,13 +1889,46 @@ fn responsive_workspace(app: &crate::LightcraftApp, ui: &egui::Ui) -> Option<(Wo
             // A32 v13). Quem quer mais lista expande na alça.
             let editor = app.ui.right == crate::state::RightPanel::Edit
                 && matches!(app.ui.view, crate::state::ViewMode::Detail);
+            let recortar = app.ui.right == crate::state::RightPanel::Crop
+                && matches!(app.ui.view, crate::state::ViewMode::Detail);
             let max_sheet = match state {
                 crate::mobile_layout::SheetState::Expanded => (body.height() - 160.0).max(body.height() * 0.6),
-                _ if editor => body.height() * 0.34,
+                // Espiada é só a barra + o começo da lista: a grade/foto manda.
+                crate::mobile_layout::SheetState::Peek => 84.0,
+                _ if editor => body.height() * 0.27,
+                // Recortar: chips + Aplicar/Cancelar fixos + endireitar,
+                // foto ainda dominante (v15).
+                _ if recortar => body.height() * 0.40,
                 _ => body.height() * 0.44,
             };
-            let sheet_h = wanted.min(max_sheet).clamp(64.0, (body.height() - 120.0).max(64.0));
-            (split(Axis::Y, SplitSize::FixedSecond(sheet_h), tabs(Panel::Canvas), tabs(panel)), Some(body.bottom() - sheet_h))
+            // A barra da folha (alça + Expandir/Recolher) mora dentro
+            // da altura dela: conteúdo = teto acima, barra por cima
+            // disso, sem cobrir chip nem slider (v15).
+            let sheet_h = (wanted.min(max_sheet) + SHEET_HANDLE_H)
+                .clamp(64.0 + SHEET_HANDLE_H, (body.height() - 120.0).max(64.0 + SHEET_HANDLE_H));
+            let titulo = match panel {
+                Panel::Library => "Library",
+                Panel::Presets => "Styles",
+                Panel::Tools => match app.ui.right {
+                    crate::state::RightPanel::Edit => "Edit",
+                    crate::state::RightPanel::Crop => "Crop",
+                    crate::state::RightPanel::Masking => "Masking",
+                    _ => "Tools",
+                },
+                _ => "Tools",
+            };
+            // Onde a folha mora neste passe, para o corpo do painel
+            // recuar exatamente até abaixo da barra dela.
+            ui.ctx().data_mut(|d| {
+                d.insert_temp(
+                    egui::Id::unique("lightforge-sheet-rect"),
+                    egui::Rect::from_min_max(egui::pos2(body.left(), body.bottom() - sheet_h), body.max),
+                )
+            });
+            (
+                split(Axis::Y, SplitSize::FixedSecond(sheet_h), tabs(Panel::Canvas), tabs(panel)),
+                Some((body.bottom() - sheet_h, titulo)),
+            )
         }
         (None, FormFactor::PhoneLandscape, Some(panel)) => {
             let width = plan.side_panel_width_dp.unwrap_or(264.0).min(body.width() * 0.42);
@@ -1862,23 +1952,117 @@ fn responsive_workspace(app: &crate::LightcraftApp, ui: &egui::Ui) -> Option<(Wo
     Some((workspace, sheet_top))
 }
 
-/// Alça da folha inferior: alvo de toque de 96×32dp sobre a borda da folha,
-/// toque alterna espiada → metade → expandida. Sem hover, sem arrastar
-/// preciso: um toque grande resolve. (v14: 32dp de altura, não 48 — o
-/// overlay antigo descia 24dp pra dentro da folha e roubava o press do
-/// centro da linha de chips do editor.)
-fn sheet_handle(ui: &mut egui::Ui, sheet_top: f32) {
+/// Barra da folha inferior (v15): faixa inteira de 48dp no topo da
+/// folha, com alça, título do painel e botão nomeado Expandir/Recolher.
+///
+/// Causa do "aquele negócio pra arrastar pra cima nem funciona" (A32,
+/// v14): a alça antiga era uma pílula muda de 96×32dp com
+/// `Sense::click()` — arrastar não fazia NADA, e o toque tinha que
+/// acertar 32dp de altura sem nenhum rótulo dizendo o que ela fazia.
+/// Agora os dois caminhos funcionam: arrastar a faixa na vertical
+/// (dedo impreciso, diagonal inclusive — só o dy acumulado conta,
+/// limiar de 28dp por passo) sobe/desce um estado, e o botão nomeado
+/// expande/recolhe num toque. A faixa tem altura reservada dentro da
+/// folha (ver `responsive_workspace` + o recuo em `Content::body`),
+/// então ela nunca cobre chip, slider nem estrela.
+fn sheet_handle(ui: &mut egui::Ui, sheet_top: f32, titulo: &str) {
+    // Camada Foreground: a faixa de aba do dock (framework) mora sobre
+    // o topo da folha e roubava o press da alça — arrastar não fazia
+    // nada mesmo com Sense::click_and_drag (teste v15). Na frente,
+    // quem captura o dedo é a barra, como nas barras do culling.
     let body = ui.max_rect();
-    let rect = egui::Rect::from_center_size(egui::pos2(body.center().x, sheet_top), egui::vec2(96.0, 32.0));
-    let response = ui.interact(rect, egui::Id::unique("lightforge-sheet-handle"), egui::Sense::click());
+    let rect = egui::Rect::from_min_size(egui::pos2(body.left(), sheet_top), egui::vec2(body.width(), SHEET_HANDLE_H));
+    egui::Area::new(egui::Id::unique("lightforge-sheet-handle-area"))
+        .fixed_pos(rect.min)
+        .default_size(rect.size())
+        .order(egui::Order::Foreground)
+        .show(ui.ctx(), |ui| sheet_handle_barra(ui, rect, titulo));
+}
+
+fn sheet_handle_barra(ui: &mut egui::Ui, rect: egui::Rect, titulo: &str) {
+    use crate::mobile_layout::SheetState;
+    let t = crate::theme::Tokens::get(ui.ctx());
+    let response = ui.interact(rect, egui::Id::unique("lightforge-sheet-handle"), egui::Sense::click_and_drag());
+    crate::widgets::register_response("sheet:handle", rect, &response);
+    let expandida = sheet_state(ui.ctx()) == SheetState::Expanded;
+    let rotulo_botao = crate::i18n::tr(if expandida { "Collapse" } else { "Expand" });
     response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, crate::i18n::tr("Adjustments sheet"))
+        egui::WidgetInfo::labeled(
+            egui::accesskit::Role::Button,
+            true,
+            format!("{} — {}", crate::i18n::tr(titulo), rotulo_botao),
+        )
     });
-    let pill = egui::Rect::from_center_size(rect.center(), egui::vec2(56.0, 6.0));
-    ui.painter().rect_filled(pill, 3.0, crate::theme::Tokens::get(ui.ctx()).accent);
-    if response.clicked() {
-        cycle_sheet_state(ui.ctx());
+
+    // Fundo da barra + fio separando da foto/grade acima.
+    let painter = ui.painter();
+    painter.rect_filled(rect, 0.0, t.chrome);
+    painter.hline(rect.x_range(), rect.top() + 0.5, egui::Stroke::new(1.0, t.divider));
+    // Alça central (o sinal clássico de "arrasta aqui"), grande.
+    let pill = egui::Rect::from_center_size(egui::pos2(rect.center().x, rect.top() + 8.0), egui::vec2(56.0, 6.0));
+    painter.rect_filled(pill, 3.0, if response.dragged() { t.accent } else { t.icon });
+    // Título do painel à esquerda, abaixo da alça.
+    painter.text(
+        egui::pos2(rect.left() + 16.0, rect.top() + 30.0),
+        egui::Align2::LEFT_CENTER,
+        crate::i18n::tr(titulo),
+        t.semibold(15.0),
+        t.text,
+    );
+    // Botão nomeado à direita: Expandir ⌃ / Recolher ⌄, alvo cheio.
+    let botao_w = 132.0;
+    let botao = egui::Rect::from_min_size(
+        egui::pos2(rect.right() - 12.0 - botao_w, rect.top()),
+        egui::vec2(botao_w, SHEET_HANDLE_H),
+    );
+    crate::widgets::register_response("sheet:expand", botao, &response);
+    let fill = if response.is_pointer_button_down_on() { t.accent } else { t.button };
+    painter.rect_filled(botao, 12.0, fill);
+    painter.rect_stroke(botao, 12.0, egui::Stroke::new(1.0, t.button_border), egui::StrokeKind::Inside);
+    let ink = if response.is_pointer_button_down_on() { t.on_accent } else { t.text };
+    let seta = if expandida { crate::icons::Icon::ChevronDown } else { crate::icons::Icon::ChevronUp };
+    crate::icons::paint(
+        painter,
+        egui::Rect::from_center_size(egui::pos2(botao.right() - 22.0, botao.center().y), egui::vec2(18.0, 18.0)),
+        seta,
+        ink,
+    );
+    painter.text(
+        egui::pos2(botao.left() + 16.0, botao.center().y),
+        egui::Align2::LEFT_CENTER,
+        rotulo_botao,
+        t.semibold(15.0),
+        ink,
+    );
+
+    // Arrasto vertical impreciso: acumula o dy do dedo (diagonal conta
+    // pelo componente vertical) e cada 28dp vira um passo da folha.
+    // Sem depender de ScrollArea nem de precisão: a faixa inteira é a
+    // alça, e quem captura é ela (desenhada depois dos painéis).
+    let arrasto_key = egui::Id::unique("lightforge-sheet-drag-dy");
+    if response.drag_started() {
+        ui.data_mut(|d| d.insert_temp(arrasto_key, 0.0f32));
+    }
+    if response.dragged() {
+        let mut acumulado = ui.data(|d| d.get_temp::<f32>(arrasto_key)).unwrap_or(0.0) + response.drag_delta().y;
+        while acumulado <= -28.0 {
+            step_sheet_state(ui.ctx(), 1);
+            acumulado += 28.0;
+        }
+        while acumulado >= 28.0 {
+            step_sheet_state(ui.ctx(), -1);
+            acumulado -= 28.0;
+        }
+        ui.data_mut(|d| d.insert_temp(arrasto_key, acumulado));
         ui.ctx().request_repaint();
+    }
+    if response.drag_stopped() {
+        ui.data_mut(|d| d.remove::<f32>(arrasto_key));
+    }
+    // Toque (sem arrastar): Expandir vai direto pra expandida,
+    // Recolher volta pra metade — o botão diz exatamente o que faz.
+    if response.clicked() {
+        set_sheet_state(ui.ctx(), if expandida { SheetState::Half } else { SheetState::Expanded });
     }
 }
 
@@ -1999,9 +2183,14 @@ pub fn show(app: &mut crate::LightcraftApp, ui: &mut egui::Ui) {
         // Biblioteca vazia no celular: a barra de modos/slider não tem
         // o que controlar e virava ruído órfão acima da navegação (v8).
         // Ela volta com a primeira foto; no desktop, sempre como era.
+        // v15: na GRADE do celular a barra também some — estrela/flag
+        // miúdas + slider de miniatura eram os "botões confusos" da
+        // biblioteca; avaliar mora na foto (barra grande) e no
+        // Escolher fotos, e a grade ganha a altura de volta.
         let empty_mobile = crate::panels::empty_library::shown(&app.session)
             && crate::mobile_shell::action_dock_height(ui.ctx()) > 0.0;
-        if !empty_mobile {
+        let grade_mobile = app.ui.view.is_grid() && crate::mobile_shell::single_panel(ui.ctx());
+        if !empty_mobile && !grade_mobile {
             crate::panels::bottombar::show(app, ui);
         }
         let bg = match app.ui.view {
@@ -2021,8 +2210,8 @@ pub fn show(app: &mut crate::LightcraftApp, ui: &mut egui::Ui) {
             crate::state::ViewMode::Map => crate::panels::map::show(app, ui),
         });
     }
-    if let Some((_, Some(sheet_top))) = &responsive {
-        sheet_handle(ui, *sheet_top);
+    if let Some((_, Some((sheet_top, titulo)))) = &responsive {
+        sheet_handle(ui, *sheet_top, titulo);
     }
     // no map drawn for two frames: the tile service stops fetching (only what is in view)
     crate::panels::map::tiles::end_frame(&app.session, ui.ctx());

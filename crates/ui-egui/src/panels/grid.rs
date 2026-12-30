@@ -444,9 +444,21 @@ fn show_inner(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         return;
     }
     let ppp = ui.ctx().pixels_per_point();
-    let square = app.ui.view == ViewMode::SquareGrid;
-    let target = app.ui.thumb_size;
+    // Celular: grade quadrada uniforme (galeria de telefone), muitas
+    // fotos visíveis do mesmo tamanho; a justificada do desktop fazia
+    // fileiras de 2 fotos gigantes.
+    let square = app.ui.view == ViewMode::SquareGrid || crate::mobile_shell::single_panel(ui.ctx());
     let avail_w = ui.available_width() - 8.0;
+    // Celular (v15): miniatura do tamanho do dedo e da tela — o padrão
+    // de desktop (220dp) fazia 1–2 fotos gigantes por linha e a grade
+    // parecia vazia. ~3 por linha: muitas fotos visíveis, ainda grandes
+    // o bastante pra reconhecer e tocar. O slider de miniatura saiu
+    // da grade do celular junto com a barra de baixo.
+    let target = if crate::mobile_shell::single_panel(ui.ctx()) {
+        (avail_w / 3.4).clamp(88.0, 120.0)
+    } else {
+        app.ui.thumb_size
+    };
     let by = resolve_group(app.session.sort.group, target);
     // (a Custom Order left over from an album groups as the capture date it sorts by elsewhere)
     let group_key = app.session.source.group_key(app.session.view_sort().key);
@@ -1402,14 +1414,51 @@ fn reorder_drop(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId, r: Rect
 
 /// The header of a library view (All Photos, an album, a library folder…): the source's title and
 /// the photo count.
-fn library_header(app: &LightcraftApp, ui: &mut egui::Ui, cnt: &str) -> Rect {
+fn library_header(app: &mut LightcraftApp, ui: &mut egui::Ui, cnt: &str) -> Rect {
     let t = Tokens::get(ui.ctx());
-    // No celular o cabeçalho respira (56dp, margem de 24) e a
-    // contagem mora numa placa do tema; no desktop, o original de 44dp.
+    // Celular (v15): título + contagem à esquerda e o botão nomeado
+    // "Escolher fotos" à direita, no cabeçalho — antes ele flutuava
+    // sobre as fotos no canto da grade, um dos botões confusos.
+    // Desktop: o cabeçalho original de 44dp.
     let mobile = crate::mobile_shell::action_dock_height(ui.ctx()) > 0.0;
-    let (hr, _) = ui.allocate_exact_size(vec2(ui.available_width(), if mobile { 56.0 } else { 44.0 }), Sense::hover());
+    let (hr, _) = ui.allocate_exact_size(vec2(ui.available_width(), if mobile { 64.0 } else { 44.0 }), Sense::hover());
     ui.painter().rect_filled(hr, 0.0, t.canvas);
     let full = crate::i18n::source_title(&app.session);
+    if mobile {
+        let botao_w = 172.0;
+        let room = (hr.width() - 16.0 - botao_w - 12.0).max(0.0);
+        let font = t.semibold(19.0);
+        let title = crate::widgets::elide_head(&full, room, |s| ui.painter().layout_no_wrap(s.to_string(), font.clone(), t.text).size().x);
+        let title_rect = ui.painter().text(pos2(hr.left() + 16.0, hr.top() + 22.0), Align2::LEFT_CENTER, &title, font, t.text);
+        crate::widgets::register_with_tooltip(ui, "grid:title", title_rect, (title != full).then_some(full.as_str()));
+        let count_rect = ui.painter().text(pos2(hr.left() + 16.0, hr.top() + 46.0), Align2::LEFT_CENTER, cnt, t.font(12.5), t.text_dim);
+        crate::widgets::register(ui, "grid:count", count_rect);
+        let botao = Rect::from_min_size(pos2(hr.right() - 12.0 - botao_w, hr.center().y - 24.0), vec2(botao_w, 48.0));
+        let resp = ui.interact(botao, egui::Id::unique("lightforge-escolher-fotos"), Sense::click());
+        crate::widgets::register_response("button:choosePhotos", botao, &resp);
+        resp.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, crate::i18n::tr("Choose photos"))
+        });
+        ui.painter().rect_filled(botao, 14.0, if resp.is_pointer_button_down_on() { t.pressed } else { t.button });
+        ui.painter().rect_stroke(botao, 14.0, egui::Stroke::new(1.0, t.button_border), egui::StrokeKind::Inside);
+        crate::icons::paint(
+            ui.painter(),
+            Rect::from_center_size(pos2(botao.left() + 24.0, botao.center().y), vec2(20.0, 20.0)),
+            crate::icons::Icon::FlagPick,
+            t.pick,
+        );
+        ui.painter().text(
+            pos2(botao.left() + 40.0, botao.center().y),
+            Align2::LEFT_CENTER,
+            crate::i18n::tr("Choose photos"),
+            t.semibold(15.0),
+            t.text,
+        );
+        if resp.clicked() {
+            crate::culling::entrar(app, ui.ctx());
+        }
+        return hr;
+    }
     // the title gives way to the count: a long album or folder name is trimmed, in full on hover;
     // a count wider than all but the title's ellipsis (a narrow centre pane) is cut, as a Local
     // folder's is, and reads in full on hover

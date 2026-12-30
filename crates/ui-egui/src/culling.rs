@@ -64,6 +64,26 @@ pub fn set_active(ctx: &egui::Context, ativo: bool) {
     gravar_estado(ctx, estado);
 }
 
+/// Entra no modo de escolher fotos (botão nomeado no cabeçalho da
+/// grade, v15 — antes era uma pílula flutuando sobre as fotos).
+pub(crate) fn entrar(app: &mut LightcraftApp, ctx: &egui::Context) {
+    let visiveis = app.session.visible_shared().1;
+    if visiveis.is_empty() {
+        return;
+    }
+    if app.session.active().is_none() {
+        app.session.selection = lightcraft_engine::Selection::single(visiveis[0]);
+    }
+    app.ui.view = ViewMode::Detail;
+    let mut estado = ler_estado(ctx);
+    estado.ativo = true;
+    estado.historico.clear();
+    estado.arrasto = 0.0;
+    estado.inicio = None;
+    gravar_estado(ctx, estado);
+    ctx.request_repaint();
+}
+
 /// Mostra o carimbo de um deslize em andamento sem dedo na tela (print de
 /// conferência visual; nenhum estado do catálogo muda).
 pub fn preview_drag(ctx: &egui::Context, dx: f32) {
@@ -157,71 +177,8 @@ pub(crate) fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     let t = Tokens::get(ui.ctx());
 
     if !estado.ativo {
-        // Entrada só na grade (biblioteca), sem diálogo nem folha Mais
-        // por cima: no editor/recortar/máscaras a pílula flutuava sobre
-        // as ferramentas e sobre a folha Mais (prints v12), roubando o
-        // toque de quem estava editando. Escolher é ação da biblioteca.
-        if app.ui.dialog.is_some()
-            || crate::panels::strip::more_open(ui.ctx())
-            || !matches!(app.ui.view, ViewMode::PhotoGrid | ViewMode::SquareGrid)
-        {
-            return;
-        }
-        let rotulo = crate::i18n::tr("Choose photos");
-        // Canto inferior direito da grade: acima da folha Biblioteca
-        // espiada (retrato) e à esquerda do rail rotulado (paisagem),
-        // nunca por cima de painel nem cortada na borda.
-        let largura = 176.0;
-        let plan = crate::mobile_shell::plan_for(ui.ctx());
-        let folha = plan.sheet_height_dp(crate::mobile_layout::SheetState::Peek);
-        // Paisagem: reserva rail + painel lateral (Biblioteca), senão a
-        // pílula mora sobre o painel; e sempre acima da barra de
-        // marcas da grade, que fica no pé do canvas.
-        let lado = if crate::mobile_shell::phone_landscape(ui.ctx()) {
-            crate::panels::strip::LANDSCAPE_RAIL_W + plan.side_panel_width_dp.unwrap_or(0.0)
-        } else {
-            0.0
-        };
-        let rect = egui::Rect::from_min_size(
-            egui::pos2(
-                corpo.right() - lado - 12.0 - largura,
-                corpo.bottom() - folha - 48.0 - 12.0 - 52.0,
-            ),
-            egui::vec2(largura, 52.0),
-        );
-        egui::Area::new(egui::Id::unique("lightforge-culling-entrada"))
-            .fixed_pos(rect.min)
-            .default_size(rect.size())
-            .order(egui::Order::Foreground)
-            .show(ui.ctx(), |ui| {
-                let botao = egui::Button::new(
-                    egui::RichText::new(rotulo).size(15.0).color(t.text),
-                )
-                .fill(t.chrome)
-                .stroke(egui::Stroke::new(1.0, t.divider))
-                .corner_radius(26.0);
-                let resposta = ui.put(rect, botao);
-                resposta.widget_info(|| {
-                    egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, rotulo)
-                });
-                crate::widgets::register_response("button:choosePhotos", rect, &resposta);
-                let icone = egui::Rect::from_center_size(
-                    egui::pos2(rect.left() + 26.0, rect.center().y),
-                    egui::vec2(20.0, 20.0),
-                );
-                crate::icons::paint(ui.painter(), icone, crate::icons::Icon::FlagPick, t.pick);
-                if resposta.clicked() {
-                    if app.session.active().is_none() {
-                        app.session.selection =
-                            lightcraft_engine::Selection::single(visiveis[0]);
-                    }
-                    app.ui.view = ViewMode::Detail;
-                    estado.ativo = true;
-                    estado.historico.clear();
-                    estado.arrasto = 0.0;
-                    gravar_estado(ui.ctx(), estado.clone());
-                }
-            });
+        // A entrada mora no cabeçalho da grade (botão nomeado
+        // "Escolher fotos", v15); nada flutua sobre as fotos.
         return;
     }
 
@@ -244,9 +201,12 @@ pub(crate) fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         .unwrap_or(Flag::None);
 
     let barra_topo = egui::Rect::from_min_size(corpo.min, egui::vec2(corpo.width(), 56.0));
+    // Barra de baixo com DUAS fileiras grandes (v15): estrelas pra
+    // avaliar e Rejeitar/Desfazer/Escolher — avaliar e escolher no
+    // mesmo lugar, sem caçar a pílula miúda do editor.
     let barra_baixo = egui::Rect::from_min_size(
-        egui::pos2(corpo.left(), corpo.bottom() - 76.0),
-        egui::vec2(corpo.width(), 76.0),
+        egui::pos2(corpo.left(), corpo.bottom() - 140.0),
+        egui::vec2(corpo.width(), 140.0),
     );
     let area_gesto = egui::Rect::from_min_max(
         egui::pos2(corpo.left(), barra_topo.bottom()),
@@ -339,14 +299,27 @@ pub(crate) fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
                 Flag::None => crate::i18n::tr("Unflagged"),
             };
             let linha1 = format!("{titulo} · {} / {}{ultima}", posicao + 1, visiveis.len());
-            let linha2 = format!(
-                "{} {} · {} {} · {}",
-                escolhidas,
-                crate::i18n::tr("picked"),
-                rejeitadas,
-                crate::i18n::tr("rejected"),
-                marca
-            );
+            // Tela estreita: a marca atual sai da linha (estrela e
+            // botões já mostram) pra contagem não ficar atrás do
+            // Fechar (print 360×740 v15).
+            let linha2 = if barra_topo.width() < 400.0 {
+                format!(
+                    "{} {} · {} {}",
+                    escolhidas,
+                    crate::i18n::tr("picked"),
+                    rejeitadas,
+                    crate::i18n::tr("rejected")
+                )
+            } else {
+                format!(
+                    "{} {} · {} {} · {}",
+                    escolhidas,
+                    crate::i18n::tr("picked"),
+                    rejeitadas,
+                    crate::i18n::tr("rejected"),
+                    marca
+                )
+            };
             ui.painter().text(
                 egui::pos2(barra_topo.left() + 16.0, barra_topo.top() + 18.0),
                 egui::Align2::LEFT_CENTER,
@@ -398,10 +371,49 @@ pub(crate) fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
                 barra_baixo.top(),
                 egui::Stroke::new(1.0, t.divider),
             );
+            // Fileira de estrelas: avaliar sem sair do escolher.
+            let avaliacao = app
+                .session
+                .active()
+                .and_then(|id| app.session.catalog.photo(id))
+                .map(|p| p.rating)
+                .unwrap_or(0);
+            let estrela_w = (barra_baixo.width() / 5.0).min(72.0);
+            let estrela_x0 = barra_baixo.center().x - estrela_w * 5.0 / 2.0;
+            for n in 1..=5u8 {
+                let rect = egui::Rect::from_min_size(
+                    egui::pos2(estrela_x0 + estrela_w * f32::from(n - 1), barra_baixo.top() + 6.0),
+                    egui::vec2(estrela_w, 56.0),
+                );
+                let resposta = ui.interact(rect, egui::Id::unique(("lightforge-culling-estrela", n)), egui::Sense::click());
+                crate::widgets::register_response(format!("star:culling:{n}"), rect, &resposta);
+                resposta.widget_info(|| {
+                    egui::WidgetInfo::selected(
+                        egui::accesskit::Role::Button,
+                        true,
+                        avaliacao >= n,
+                        format!("{} {n}", crate::i18n::tr("Rating")),
+                    )
+                });
+                if resposta.is_pointer_button_down_on() {
+                    ui.painter().rect_filled(rect.shrink(4.0), 12.0, t.pressed);
+                }
+                let cheia = avaliacao >= n;
+                crate::icons::paint(
+                    ui.painter(),
+                    egui::Rect::from_center_size(rect.center(), egui::vec2(34.0, 34.0)),
+                    if cheia { crate::icons::Icon::StarFilled } else { crate::icons::Icon::Star },
+                    if cheia { t.star } else { t.icon },
+                );
+                if resposta.clicked() {
+                    let novo = if avaliacao == n { 0 } else { n };
+                    let _ = app.run("photo.rate", serde_json::json!({"rating": novo}));
+                }
+            }
             let margem = 12.0;
             let vao = 10.0;
             let largura = (barra_baixo.width() - margem * 2.0 - vao * 2.0) / 3.0;
-            let y = barra_baixo.top() + 10.0;
+            let y = barra_baixo.top() + 74.0;
             let altura = 56.0;
             let botoes = [
                 ("Reject", t.reject, crate::icons::Icon::FlagReject, true),

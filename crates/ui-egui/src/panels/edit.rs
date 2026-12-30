@@ -293,7 +293,7 @@ const GRUPOS_MOVEL: &[(&str, &str)] = &[
 pub(crate) fn chips_movel(ui: &mut egui::Ui) {
     let t = Tokens::get(ui.ctx());
     let atual = crate::mobile_shell::grupo_editor(ui.ctx());
-    egui::Frame::NONE.inner_margin(egui::Margin::symmetric(8, 2)).show(ui, |ui| {
+    egui::Frame::NONE.inner_margin(egui::Margin::symmetric(8, 0)).show(ui, |ui| {
         egui::ScrollArea::horizontal().id_salt("lightforge-chips-grupo").auto_shrink([false, true]).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
@@ -328,6 +328,10 @@ pub(crate) fn chips_movel(ui: &mut egui::Ui) {
             });
         });
     });
+    // Folha do editor é baixa de propósito (foto dominante): sem este
+    // respiro a menos, o primeiro slider encostava na navegação no
+    // 360×740 (teste v14/v15).
+    ui.add_space(-4.0);
 }
 
 pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {

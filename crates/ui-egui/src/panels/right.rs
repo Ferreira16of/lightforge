@@ -95,6 +95,14 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         if folha && app.ui.right == RightPanel::Edit {
             super::edit::chips_movel(ui);
         }
+        // Recortar no celular (v15): chips de proporção +
+        // Aplicar/Cancelar fixos fora da rolagem, sempre visíveis.
+        if folha && app.ui.right == RightPanel::Crop {
+            crop::cabecalho_movel(app, ui, id);
+        }
+        if app.ui.right != RightPanel::Crop {
+            crop::limpar_snapshot(ui.ctx());
+        }
         let top = ui.cursor().top();
         if app.ui.right == RightPanel::Edit && app.ui.histogram && !folha {
             ui.spacing_mut().item_spacing.y = 0.0;
