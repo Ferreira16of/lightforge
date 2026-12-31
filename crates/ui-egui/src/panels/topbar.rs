@@ -69,9 +69,12 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
             // o compartilhar mudo eram os botões confusos da biblioteca;
             // exportar mora na foto, importar no dock de ações.
             let sr = if compact {
-                let left = full.left() + 94.0;
-                let right = (full.right() - 104.0).min(left + 420.0).max(left + 72.0);
-                Rect::from_min_max(pos2(left, full.center().y - 20.0), pos2(right, full.center().y + 20.0))
+                // v21: três pílulas da mesma altura (Menu, busca,
+                // Filtros), sem caixa/borda — o topo de três caixas
+                // quadradas era o "bem feia" dos prints.
+                let left = full.left() + 100.0;
+                let right = (full.right() - 112.0).min(left + 420.0).max(left + 72.0);
+                Rect::from_min_max(pos2(left, full.center().y - 22.0), pos2(right, full.center().y + 22.0))
             } else {
                 Rect::from_center_size(pos2(bar.center().x, full.center().y), vec2(sw, 28.0))
             };
@@ -208,7 +211,7 @@ fn photo_bar(app: &mut LightcraftApp, ui: &mut egui::Ui, t: &Tokens, full: Rect)
         t.accent
     };
     let ink = if has_photo { t.on_accent } else { t.text_disabled };
-    ui.painter().rect_filled(export_rect, 12.0, fill);
+    ui.painter().rect_filled(export_rect, 20.0, fill);
     paint(
         ui.painter(),
         Rect::from_center_size(pos2(export_rect.left() + 22.0, export_rect.center().y), vec2(18.0, 18.0)),
@@ -223,11 +226,12 @@ fn photo_bar(app: &mut LightcraftApp, ui: &mut egui::Ui, t: &Tokens, full: Rect)
         }
     }
     // Nome da foto entre voltar e exportar, uma linha, sem invadir.
+    // Nome humano: hash interno da cópia importada vira "Foto" (v21).
     let name = app
         .session
         .active()
         .and_then(|id| app.session.catalog.photo(id))
-        .map(|photo| photo.file_name.clone())
+        .map(|photo| super::grid::nome_humano_foto(&photo.file_name))
         .unwrap_or_default();
     if !name.is_empty() {
         let room = (ba_rect.left() - back_rect.right() - 16.0).max(0.0);
@@ -291,15 +295,15 @@ fn filter_button(app: &mut LightcraftApp, ui: &mut egui::Ui, t: &Tokens, sr: Rec
     if compact {
         let filtering = app.session.filter != Default::default() || app.ui.filter_bar;
         let active = lightcraft_engine::filter_chips(&app.session.filter, &app.session.catalog).len();
-        let fr = Rect::from_min_size(pos2(sr.right() + 8.0, sr.center().y - 24.0), vec2(92.0, 48.0));
+        let fr = Rect::from_min_size(pos2(sr.right() + 8.0, sr.center().y - 24.0), vec2(96.0, 48.0));
         let resp = ui.interact(fr, egui::Id::unique(("top", "filter")), egui::Sense::click());
         crate::widgets::register_response("icon:filter", fr, &resp);
         resp.widget_info(|| {
             egui::WidgetInfo::selected(egui::accesskit::Role::Button, true, filtering, crate::i18n::tr("Filters"))
         });
         let fill = if filtering { t.tool_active } else if resp.is_pointer_button_down_on() { t.pressed } else { t.button };
-        ui.painter().rect_filled(fr.shrink2(vec2(0.0, 4.0)), 12.0, fill);
-        ui.painter().rect_stroke(fr.shrink2(vec2(0.0, 4.0)), 12.0, egui::Stroke::new(1.0, t.button_border), egui::StrokeKind::Inside);
+        // Pílula cheia, sem borda (v21): mesma língua do Menu e da busca.
+        ui.painter().rect_filled(fr.shrink2(vec2(0.0, 2.0)), 22.0, fill);
         let ink = if filtering { t.accent } else { t.text };
         paint(ui.painter(), Rect::from_center_size(pos2(fr.left() + 20.0, fr.center().y), vec2(18.0, 18.0)), Icon::Filter, ink);
         ui.painter().text(

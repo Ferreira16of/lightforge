@@ -377,6 +377,173 @@ pub fn rows_between(rows: &[GridRow], top: f32, bottom: f32) -> &[GridRow] {
     rest.get(..n).unwrap_or(&[])
 }
 
+// ---------------------------------------------------------------------------
+// Biblioteca funcional no celular (v21, Anthony nos prints de
+// 2026-12-31: "tem nem como excluir ou fzr qlqr coisa com essa
+// biblioteca"): ações nomeadas sempre visíveis no cabeçalho da grade
+// (Selecionar / Compartilhar / Excluir), modo de selecionar várias
+// tocando (ou toque longo numa foto entra nele), confirmação antes de
+// excluir e compartilhar pelo formulário mobile (galeria/compartilhar
+// sem GPS). No desktop nada muda: menu de contexto e atalhos seguem.
+// ---------------------------------------------------------------------------
+
+fn selecionar_modo_key() -> egui::Id {
+    egui::Id::unique("lightforge-biblioteca-selecionando")
+}
+
+pub(crate) fn biblioteca_selecionando(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(selecionar_modo_key())).unwrap_or(false)
+}
+
+pub(crate) fn set_biblioteca_selecionando(ctx: &egui::Context, on: bool) {
+    ctx.data_mut(|d| d.insert_temp(selecionar_modo_key(), on));
+    ctx.request_repaint();
+}
+
+/// Nome humano de uma foto: o arquivo interno da cópia importada é um
+/// hash gigante (0cb5bf7c…63.jpg) que vazava sobre a miniatura e no
+/// topo do editor. Hash vira "Foto"; nome de verdade fica como está.
+pub(crate) fn nome_humano_foto(file_name: &str) -> String {
+    let stem = file_name.rsplit_once('.').map(|(n, _)| n).unwrap_or(file_name);
+    let hash = stem.len() >= 16 && stem.chars().all(|c| c.is_ascii_hexdigit());
+    if hash { crate::i18n::tr("Photo").to_string() } else { stem.to_string() }
+}
+
+/// Título humano da fonte no celular: caminho interno da biblioteca
+/// (…/biblioteca/originais/0c) nunca aparece — é "Minhas fotos".
+fn titulo_humano(app: &LightcraftApp) -> String {
+    let full = crate::i18n::source_title(&app.session);
+    let interno = app.session.library_folder.as_deref().is_some_and(|f| f.contains("biblioteca/originais") || f.contains("br.ferreira.lightforge"))
+        || app.session.browse.as_ref().is_some_and(|b| b.path.contains("biblioteca/originais") || b.path.contains("br.ferreira.lightforge"));
+    if interno || (full.len() <= 2 && full.chars().all(|c| c.is_ascii_hexdigit())) {
+        crate::i18n::tr("My Photos").to_string()
+    } else {
+        full
+    }
+}
+
+/// Um botão de ação nomeado da biblioteca: pílula de 48dp com ícone +
+/// palavra (nunca ícone mudo), registrado pra teste tocar nele.
+#[allow(clippy::too_many_arguments)]
+fn acao_biblioteca(
+    ui: &mut egui::Ui,
+    t: &Tokens,
+    rect: Rect,
+    id: &str,
+    icon: Icon,
+    label: &str,
+    enabled: bool,
+    perigo: bool,
+) -> bool {
+    let resp = ui.interact(rect, egui::Id::unique(id), egui::Sense::click());
+    crate::widgets::register_response(id, rect, &resp);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Button, enabled, label));
+    let fill = if !enabled {
+        t.button.gamma_multiply(0.55)
+    } else if resp.is_pointer_button_down_on() {
+        t.pressed
+    } else {
+        t.button
+    };
+    ui.painter().rect_filled(rect, 24.0, fill);
+    let ink = if !enabled {
+        t.text_disabled
+    } else if perigo {
+        t.reject
+    } else {
+        t.text
+    };
+    let galley = ui.painter().layout_no_wrap(label.to_string(), t.semibold(14.5), ink);
+    let total = 20.0 + 7.0 + galley.size().x;
+    let x = rect.center().x - total / 2.0;
+    paint(ui.painter(), Rect::from_center_size(pos2(x + 10.0, rect.center().y), vec2(20.0, 20.0)), icon, ink);
+    ui.painter().galley(pos2(x + 27.0, rect.center().y - galley.size().y / 2.0), galley, ink);
+    enabled && resp.clicked()
+}
+
+/// Barra de ações da biblioteca no celular, logo abaixo do título:
+/// fora do modo selecionar — Selecionar, Compartilhar, Excluir (agindo
+/// na foto selecionada); dentro dele — Cancelar, Todas, Compartilhar
+/// e Excluir com a contagem, tocando nas fotos pra marcar/desmarcar.
+fn biblioteca_acoes(app: &mut LightcraftApp, ui: &mut egui::Ui) {
+    let t = Tokens::get(ui.ctx());
+    let selecionando = biblioteca_selecionando(ui.ctx());
+    let sel: Vec<PhotoId> = app.session.selected();
+    let n = sel.len();
+    let (hr, _) = ui.allocate_exact_size(vec2(ui.available_width(), 60.0), Sense::hover());
+    ui.painter().rect_filled(hr, 0.0, t.canvas);
+    let excluidas = crate::menubar::selection_deleted(app);
+    let botoes: Vec<(&str, Icon, String, bool, bool)> = if selecionando {
+        vec![
+            ("biblioteca:cancelar", Icon::Close, crate::i18n::tr("Cancel").to_string(), true, false),
+            ("biblioteca:todas", Icon::Check, crate::i18n::tr("All").to_string(), true, false),
+            if excluidas {
+                ("biblioteca:restaurar", Icon::Back, format!("{} ({n})", crate::i18n::tr("Restore")), n > 0, false)
+            } else {
+                ("biblioteca:compartilhar", Icon::Share, format!("{} ({n})", crate::i18n::tr("Share")), n > 0, false)
+            },
+            ("biblioteca:excluir", Icon::Trash, format!("{} ({n})", crate::i18n::tr("Delete")), n > 0, true),
+        ]
+    } else {
+        vec![
+            ("biblioteca:selecionar", Icon::Check, crate::i18n::tr("Select").to_string(), true, false),
+            if excluidas {
+                ("biblioteca:restaurar", Icon::Back, crate::i18n::tr("Restore").to_string(), n > 0, false)
+            } else {
+                ("biblioteca:compartilhar", Icon::Share, crate::i18n::tr("Share").to_string(), n > 0, false)
+            },
+            ("biblioteca:excluir", Icon::Trash, crate::i18n::tr("Delete").to_string(), n > 0, true),
+        ]
+    };
+    let gap = 8.0;
+    let margem = 16.0;
+    let w = (hr.width() - margem * 2.0 - gap * (botoes.len() - 1) as f32) / botoes.len() as f32;
+    let mut x = hr.left() + margem;
+    for (id, icon, label, enabled, perigo) in botoes {
+        let rect = Rect::from_min_size(pos2(x, hr.top() + 6.0), vec2(w, 48.0));
+        x += w + gap;
+        if !acao_biblioteca(ui, &t, rect, id, icon, &label, enabled, perigo) {
+            continue;
+        }
+        match id {
+            "biblioteca:selecionar" => set_biblioteca_selecionando(ui.ctx(), true),
+            "biblioteca:cancelar" => set_biblioteca_selecionando(ui.ctx(), false),
+            "biblioteca:todas" => {
+                let _ = app.run("library.selectAll", json!({}));
+            }
+            "biblioteca:restaurar" => {
+                if let Err(e) = app.run("photo.restore", json!({})) {
+                    app.toast(ui.ctx(), e);
+                }
+                set_biblioteca_selecionando(ui.ctx(), false);
+            }
+            "biblioteca:compartilhar" => {
+                // Abre já na aba Compartilhar do formulário mobile
+                // (Salvar na galeria continua a um toque).
+                app.export_mobile_compartilhar = true;
+                if let Err(e) = app.run("dialog.export", json!({})) {
+                    app.toast_error(ui.ctx(), e);
+                }
+            }
+            "biblioteca:excluir" => {
+                if crate::menubar::selection_deleted(app) {
+                    let _ = crate::menubar::run_item(app, "photo.deletePermanently", json!({}));
+                } else {
+                    // Confirmação SEMPRE no celular, mesmo com a
+                    // preferência de confirmar desligada: excluir por
+                    // toque errado não pode ser silencioso.
+                    let count = sel.iter().filter(|id| app.session.catalog.photo(**id).is_some_and(|p| !p.deleted)).count();
+                    if count > 0 {
+                        app.ui.dialog = Some(crate::state::Dialog::ConfirmDelete { count });
+                    }
+                }
+                set_biblioteca_selecionando(ui.ctx(), false);
+            }
+            _ => {}
+        }
+    }
+}
+
 fn show_inner(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     let (generation, ids) = app.session.visible_shared();
     // header: source title + count
@@ -384,18 +551,31 @@ fn show_inner(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     let chips = lightcraft_engine::filter_chips(&app.session.filter, &app.session.catalog);
     let total = app.session.source_total();
     let counted = super::chips::count_text(ids.len(), total, !chips.is_empty());
-    let cnt = if sel_n > 0 { crate::i18n::tr_format!("{sel_n} selected · {counted}", counted = counted, sel_n = sel_n) } else { counted };
+    let mut cnt = if sel_n > 0 { crate::i18n::tr_format!("{sel_n} selected · {counted}", counted = counted, sel_n = sel_n) } else { counted };
+    // Dica do gesto que ninguém adivinha, só fora do modo selecionar.
+    if crate::mobile_shell::single_panel(ui.ctx()) && !biblioteca_selecionando(ui.ctx()) && !ids.is_empty() {
+        cnt = format!("{cnt} · {}", crate::i18n::tr("Long-press to select several"));
+    }
     // Biblioteca vazia no celular já é a tela de abertura inteira:
     // o cabeçalho "Todas as fotos · 0 fotos" só duplicava o título.
     let empty_mobile = super::empty_library::shown(&app.session) && crate::mobile_shell::action_dock_height(ui.ctx()) > 0.0;
     if !empty_mobile {
-        match app.session.browse.clone().filter(|_| app.session.source == lightcraft_engine::LibrarySource::Folder) {
-            Some(b) => {
-                let local = app.caches.grid.local(&app.session.catalog, &ids, generation);
-                folder_header(app, ui, &b, &ids, local, &cnt);
+        // Celular: cabeçalho humano sempre (sem breadcrumb do caminho
+        // interno …/biblioteca/originais/0c) + ações nomeadas.
+        if crate::mobile_shell::single_panel(ui.ctx()) {
+            library_header(app, ui, &cnt);
+            if !ids.is_empty() {
+                biblioteca_acoes(app, ui);
             }
-            None => {
-                library_header(app, ui, &cnt);
+        } else {
+            match app.session.browse.clone().filter(|_| app.session.source == lightcraft_engine::LibrarySource::Folder) {
+                Some(b) => {
+                    let local = app.caches.grid.local(&app.session.catalog, &ids, generation);
+                    folder_header(app, ui, &b, &ids, local, &cnt);
+                }
+                None => {
+                    library_header(app, ui, &cnt);
+                }
             }
         }
     }
@@ -1170,6 +1350,20 @@ fn cell(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId, r: Rect, view: 
         surround: square,
     };
     let badge = crate::thumb::overlay(app, ui, &overlay);
+    // Modo selecionar (v21): círculo de marca no canto da foto —
+    // preenchido com ✓ nas marcadas, vazio nas outras.
+    if crate::mobile_shell::single_panel(ui.ctx()) && biblioteca_selecionando(ui.ctx()) {
+        let p = ui.painter();
+        let centro = pos2(r.left() + 22.0, r.top() + 22.0);
+        if selected {
+            p.circle_filled(centro, 13.0, t.accent);
+            paint(p, Rect::from_center_size(centro, vec2(16.0, 16.0)), Icon::Check, t.on_accent);
+        } else {
+            p.circle_filled(centro, 13.0, Color32::from_black_alpha(110));
+            p.circle_stroke(centro, 12.0, Stroke::new(2.0, Color32::WHITE));
+        }
+        crate::widgets::register_geometry(ui.ctx(), format!("biblioteca:marca:{}", id.0), Rect::from_center_size(centro, vec2(26.0, 26.0)));
+    }
     if let Some(resp) = &resp {
         cell_interaction(app, ui, resp, id, &photo, badge);
     }
@@ -1275,6 +1469,12 @@ pub(crate) fn paint_loading_cue(p: &egui::Painter, t: &Tokens, tile: Rect, rect:
 }
 
 fn paint_cell_caption(app: &LightcraftApp, p: &egui::Painter, t: &Tokens, photo: &lightcraft_catalog::Photo, r: Rect, square: bool) {
+    // Celular (v21): galeria limpa, sem nome sobre a miniatura — o
+    // nome interno é um hash gigante que vazava da célula (print do
+    // Anthony) e não diz nada pra quem só quer ver a foto.
+    if crate::mobile_shell::single_panel(p.ctx()) {
+        return;
+    }
     if square && app.ui.show_filenames {
         let m = &photo.meta;
         let name = match app.ui.grid_info.as_str() {
@@ -1324,23 +1524,42 @@ fn cell_interaction(
         }
         return;
     }
-    if resp.clicked() {
-        let m = ui.input(|i| i.modifiers);
-        let mode = if m.shift {
-            "range"
-        } else if m.command {
-            "toggle"
-        } else {
-            "replace"
-        };
-        let _ = app.run("library.select", json!({"ids": [id.0], "mode": mode}));
+    let celular = crate::mobile_shell::single_panel(ui.ctx());
+    // Toque longo no celular (v21): entra no modo selecionar com esta
+    // foto marcada — o caminho de galeria que faltava.
+    if celular && resp.long_touched() && !biblioteca_selecionando(ui.ctx()) {
+        set_biblioteca_selecionando(ui.ctx(), true);
+        if !app.session.selection.contains(id) {
+            let _ = app.run("library.select", json!({"ids": [id.0], "mode": "toggle"}));
+        }
     }
-    if resp.double_clicked() {
+    if resp.clicked() {
+        if celular && biblioteca_selecionando(ui.ctx()) {
+            // No modo selecionar, tocar marca/desmarca — nunca abre.
+            let _ = app.run("library.select", json!({"ids": [id.0], "mode": "toggle"}));
+        } else if celular && app.session.selection.contains(id) && app.session.selection.ids.len() == 1 {
+            // Galeria de celular: tocar de novo na foto já selecionada
+            // abre ela (antes só o toque duplo, que ninguém descobre).
+            let _ = app.run("view.detail", json!({}));
+        } else {
+            let m = ui.input(|i| i.modifiers);
+            let mode = if m.shift {
+                "range"
+            } else if m.command {
+                "toggle"
+            } else {
+                "replace"
+            };
+            let _ = app.run("library.select", json!({"ids": [id.0], "mode": mode}));
+        }
+    }
+    if resp.double_clicked() && !(celular && biblioteca_selecionando(ui.ctx())) {
         let _ = app.run("library.select", json!({"ids": [id.0]}));
         let _ = app.run("view.detail", json!({}));
     }
     // only the primary button drags, so a right-button drag leaves the selection alone
-    if resp.drag_started_by(egui::PointerButton::Primary) {
+    // (no modo selecionar do celular, arrastar é rolar a grade)
+    if resp.drag_started_by(egui::PointerButton::Primary) && !(celular && biblioteca_selecionando(ui.ctx())) {
         begin_photo_drag(app, id);
     } else if ui.input(|i| i.pointer.latest_pos()).is_some_and(|p| resp.rect.contains(p) && ui.clip_rect().contains(p))
         && let Some(dragged) = app.ui.dragging_photos.clone()
@@ -1352,10 +1571,15 @@ fn cell_interaction(
     if resp.secondary_clicked() && !crate::widgets::carrying(ui.ctx()) && !app.session.selection.contains(id) {
         let _ = app.run("library.select", json!({"ids": [id.0]}));
     }
-    host::context_menu(ui, resp, crate::i18n::tr("Photo"), |ui| context_menu(app, ui, id));
-    // (the stack badge covers part of the cell: it opens the same menu)
-    if let Some(badge) = badge {
-        host::context_menu(ui, &badge, crate::i18n::tr("Photo"), |ui| context_menu(app, ui, id));
+    // Celular: sem menu de contexto escondido atrás do toque longo —
+    // as ações são os botões nomeados da barra da biblioteca (v21) e
+    // o toque longo entra no modo selecionar.
+    if !celular {
+        host::context_menu(ui, resp, crate::i18n::tr("Photo"), |ui| context_menu(app, ui, id));
+        // (the stack badge covers part of the cell: it opens the same menu)
+        if let Some(badge) = badge {
+            host::context_menu(ui, &badge, crate::i18n::tr("Photo"), |ui| context_menu(app, ui, id));
+        }
     }
 }
 
@@ -1423,12 +1647,12 @@ fn library_header(app: &mut LightcraftApp, ui: &mut egui::Ui, cnt: &str) -> Rect
     let mobile = crate::mobile_shell::action_dock_height(ui.ctx()) > 0.0;
     let (hr, _) = ui.allocate_exact_size(vec2(ui.available_width(), if mobile { 64.0 } else { 44.0 }), Sense::hover());
     ui.painter().rect_filled(hr, 0.0, t.canvas);
-    let full = crate::i18n::source_title(&app.session);
+    let full = if mobile { titulo_humano(app) } else { crate::i18n::source_title(&app.session) };
     if mobile {
-        // v16: "Escolher fotos" (avaliar deslizando) saiu do app;
-        // o cabeçalho é só título + contagem, largura toda.
+        // Título humano grande + contagem; as ações nomeadas vêm na
+        // barra logo abaixo (v21).
         let room = (hr.width() - 32.0).max(0.0);
-        let font = t.semibold(19.0);
+        let font = t.semibold(22.0);
         let title = crate::widgets::elide_head(&full, room, |s| ui.painter().layout_no_wrap(s.to_string(), font.clone(), t.text).size().x);
         let title_rect = ui.painter().text(pos2(hr.left() + 16.0, hr.top() + 22.0), Align2::LEFT_CENTER, &title, font, t.text);
         crate::widgets::register_with_tooltip(ui, "grid:title", title_rect, (title != full).then_some(full.as_str()));

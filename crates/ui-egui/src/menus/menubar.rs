@@ -1557,13 +1557,39 @@ pub(crate) fn set_menu_movel_aberto(ctx: &egui::Context, aberto: bool) {
 }
 
 /// Botão "Menu" nomeado da barra da biblioteca: abre/fecha a folha.
+/// Pílula sem borda com as três linhas do menu + a palavra (v21: o
+/// topo de caixas quadradas era o "bem feia" dos prints).
 pub fn show_menu_button(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     let _ = app;
-    let resp = ui.add_sized(
-        [76.0, 48.0],
-        egui::Button::new(egui::RichText::new(crate::i18n::tr("Menu")).size(15.0)).corner_radius(12.0),
+    let t = crate::theme::Tokens::get(ui.ctx());
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(92.0, 48.0), egui::Sense::click());
+    crate::widgets::register_response("menu:all", rect, &resp);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, crate::i18n::tr("Menu")));
+    let pill = rect.shrink2(egui::vec2(0.0, 2.0));
+    let fill = if menu_movel_aberto(ui.ctx()) {
+        t.tool_active
+    } else if resp.is_pointer_button_down_on() {
+        t.pressed
+    } else {
+        t.button
+    };
+    ui.painter().rect_filled(pill, 22.0, fill);
+    let ink = if menu_movel_aberto(ui.ctx()) { t.accent } else { t.text };
+    // Três linhas (hambúrguer) desenhadas, sem depender de ícone novo.
+    for dy in [-6.0, 0.0, 6.0] {
+        let y = pill.center().y + dy;
+        ui.painter().line_segment(
+            [egui::pos2(pill.left() + 16.0, y), egui::pos2(pill.left() + 32.0, y)],
+            egui::Stroke::new(2.0, ink),
+        );
+    }
+    ui.painter().text(
+        egui::pos2(pill.left() + 40.0, pill.center().y),
+        egui::Align2::LEFT_CENTER,
+        crate::i18n::tr("Menu"),
+        t.semibold(15.0),
+        ink,
     );
-    crate::widgets::register_response("menu:all", resp.rect, &resp);
     if resp.clicked() {
         set_menu_movel_aberto(ui.ctx(), !menu_movel_aberto(ui.ctx()));
     }
@@ -1576,7 +1602,7 @@ pub(crate) fn show_mobile_menu_sheet(app: &mut LightcraftApp, ui: &mut egui::Ui,
         return;
     }
     use crate::icons::Icon;
-    // Camada Foreground: a barra da folha (Biblioteca/Expandir) também
+    // Camada Foreground: a barra da folha (título/Arraste) também
     // mora nela e, desenhada no corpo, cobria a linha Configurações e
     // roubava o toque dela (print v16 menu-411x914). A folha do menu é
     // desenhada depois do corpo, então fica por cima.
@@ -1593,9 +1619,11 @@ pub(crate) fn show_mobile_menu_sheet(app: &mut LightcraftApp, ui: &mut egui::Ui,
     let has_photo = app.session.active().is_some();
     let filtering = app.session.filter != Default::default();
     // (id, ícone, rótulo, comando, habilitado)
-    let rows: [(&str, Icon, &str, &str, bool); 9] = [
+    let rows: [(&str, Icon, &str, &str, bool); 11] = [
         ("import", Icon::Plus, "Import Photos", "file.addPhotos", true),
         ("export", Icon::Share, "Export photo", "dialog.export", has_photo),
+        ("selectPhotos", Icon::Check, "Select photos", "", has_photo),
+        ("deletePhoto", Icon::Trash, "Delete Photo", "", has_photo),
         ("undo", Icon::Back, "Undo", "edit.undo", !app.session.undo.is_empty()),
         ("redo", Icon::Forward, "Redo", "edit.redo", !app.session.redo.is_empty()),
         ("newAlbum", Icon::Album, "New Album", "dialog.newAlbum", true),
@@ -1665,8 +1693,29 @@ pub(crate) fn show_mobile_menu_sheet(app: &mut LightcraftApp, ui: &mut egui::Ui,
         if response.clicked() {
             if enabled {
                 set_menu_movel_aberto(ui.ctx(), false);
-                if let Err(e) = app.run(command, json!({})) {
-                    app.toast_error(ui.ctx(), e);
+                // Ações da biblioteca (v21): selecionar várias e
+                // excluir com confirmação, sem caçar menu escondido.
+                match id {
+                    "selectPhotos" => {
+                        let _ = app.run("view.photoGrid", json!({}));
+                        crate::panels::grid::set_biblioteca_selecionando(ui.ctx(), true);
+                    }
+                    "deletePhoto" => {
+                        let count = app
+                            .session
+                            .selected()
+                            .iter()
+                            .filter(|pid| app.session.catalog.photo(**pid).is_some_and(|p| !p.deleted))
+                            .count();
+                        if count > 0 {
+                            app.ui.dialog = Some(crate::state::Dialog::ConfirmDelete { count });
+                        }
+                    }
+                    _ => {
+                        if let Err(e) = app.run(command, json!({})) {
+                            app.toast_error(ui.ctx(), e);
+                        }
+                    }
                 }
                 return;
             }

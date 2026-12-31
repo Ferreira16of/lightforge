@@ -174,7 +174,17 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
             }
             // Local keeps track of the folder being browsed whether or not it is drawn
             let local = local_now(app, ui);
-            let shown: Vec<SidebarSection> = app.ui.sidebar.shown().collect();
+            // Celular (v21): nada de árvore de caminho interno
+            // (Este computador/data/user/0/br.ferreira.lightforge/
+            // files/biblioteca/originais/0c dos prints). Ficam as
+            // fontes humanas acima, Álbuns e Por data.
+            let celular = crate::mobile_shell::single_panel(ui.ctx());
+            let shown: Vec<SidebarSection> = app
+                .ui
+                .sidebar
+                .shown()
+                .filter(|s| !celular || !matches!(s, SidebarSection::Folders | SidebarSection::Local | SidebarSection::Keywords))
+                .collect();
             let mut placed: Vec<PlacedSection> = Vec::with_capacity(shown.len());
             for s in shown {
                 let at = match s {

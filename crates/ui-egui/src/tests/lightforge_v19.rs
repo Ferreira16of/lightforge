@@ -4,10 +4,10 @@
 //! Causa: a folha só tinha 3 alturas e o gesto era um passo a cada
 //! 28dp de dedo — entre passos ela não se mexia e no passo pulava
 //! ~200dp sem animação. Agora a altura segue o dedo 1:1 no mesmo
-//! frame e encaixa animada ao soltar (posição + velocidade), o botão
-//! toque na alça alterna animado (botão Expandir/Recolher saiu na
-//! v20: só arrastar), e
-//! ocioso ninguém pede repaint imediato.
+//! frame. O snap animado ao soltar e o toque que alternava saíram na
+//! v21 (Anthony: "ele nao para, só tem a trava automática"): soltou,
+//! fica exatamente onde soltou. Botão Expandir/Recolher saiu na v20.
+//! Ocioso ninguém pede repaint imediato.
 //! Com `LIGHTFORGE_PRINTS_DIR`, grava os prints de conferência.
 
 use std::time::Duration;
@@ -103,7 +103,8 @@ fn soltar(h: &mut Headless, pos: egui::Pos2) {
     h.step();
 }
 
-/// Deixa o snap animado pousar (tempo simulado anda 1/60 por frame).
+/// Espera frames suficientes pra qualquer animação antiga aparecer
+/// (v21: não pode haver nenhuma — a folha fica onde soltou).
 fn pousar(h: &mut Headless) {
     for _ in 0..40 {
         h.step();
@@ -117,7 +118,7 @@ fn topo(h: &Headless) -> f32 {
 }
 
 #[test]
-fn folha_v19_segue_dedo_1_para_1_e_snap_lento() {
+fn folha_v19_segue_dedo_1_para_1_e_solta_e_fica() {
     let mut h = cena([411.0, 914.0], "presets");
     gravar_print(&h, "presets-411x914-recolhida");
     let barra = rect(&h, "sheet:handle");
@@ -132,34 +133,32 @@ fn folha_v19_segue_dedo_1_para_1_e_snap_lento() {
     mover(&mut h, de + egui::vec2(-18.0, -80.0));
     assert!((topo(&h) - (t0 - 80.0)).abs() <= 1.5, "1:1 quebrou: topo {t0} -> {} com dy -80", topo(&h));
     gravar_print(&h, "presets-411x914-meio-arrasto");
-    // Segura parado (velocidade morre) e solta devagar a 80dp da
-    // metade: encaixa de volta na metade, ANIMADO — no primeiro frame
-    // depois de soltar ela ainda está a caminho, não teleportou.
+    // Segura parado e solta devagar a 80dp da metade (v21): FICA nos
+    // 80dp — sem snap de volta pra metade, sem animação pós-soltar.
     for _ in 0..8 {
         mover(&mut h, de + egui::vec2(-18.0, -80.0));
     }
     soltar(&mut h, de + egui::vec2(-18.0, -80.0));
-    h.step();
-    let a_caminho = topo(&h);
-    assert!(a_caminho > t0 - 80.0 && a_caminho < t0 - 5.0, "snap teleportou ou não andou: {t0} -> {a_caminho}");
+    assert!((topo(&h) - (t0 - 80.0)).abs() <= 1.5, "soltar devagar não ficou onde soltou: {t0} -> {}", topo(&h));
     pousar(&mut h);
-    assert!((topo(&h) - t0).abs() <= 1.5, "snap lento não voltou pra metade: {t0} -> {}", topo(&h));
+    assert!((topo(&h) - (t0 - 80.0)).abs() <= 1.5, "folha fugiu depois de soltar: {t0} -> {}", topo(&h));
 
-    // Arrasta DEVAGAR (5dp/frame = 300dp/s, sem arremesso) até perto
-    // da expandida e solta: encaixa na expandida pela posição.
+    // Arrasta DEVAGAR (5dp/frame) mais 120dp e solta: fica nos 200dp
+    // da metade, altura intermediária, sem encaixar em âncora.
     let barra = rect(&h, "sheet:handle");
     let de = egui::pos2(barra.left() + 64.0, barra.center().y);
     pressionar(&mut h, de);
-    for passo in 1..=40 {
+    for passo in 1..=24 {
         mover(&mut h, de + egui::vec2(6.0, -5.0 * passo as f32));
     }
     for _ in 0..8 {
-        mover(&mut h, de + egui::vec2(6.0, -200.0));
+        mover(&mut h, de + egui::vec2(6.0, -120.0));
     }
-    soltar(&mut h, de + egui::vec2(6.0, -200.0));
+    soltar(&mut h, de + egui::vec2(6.0, -120.0));
     pousar(&mut h);
+    assert!((topo(&h) - (t0 - 200.0)).abs() <= 1.5, "não ficou na altura intermediária: {t0} -> {}", topo(&h));
     gravar_print(&h, "presets-411x914-expandida");
-    assert!(topo(&h) < t0 - 150.0, "snap lento perto da expandida não expandiu: {t0} -> {}", topo(&h));
+    assert!(topo(&h) < t0 - 150.0, "arrasto lento não subiu: {t0} -> {}", topo(&h));
     let textos = h.painted_text().join("\n");
     assert!(!textos.contains("Expandir") && !textos.contains("Recolher"), "botão da folha voltou (v20)");
 }
@@ -168,8 +167,8 @@ fn folha_v19_segue_dedo_1_para_1_e_snap_lento() {
 fn folha_v19_arremesso_diagonal_e_lote_unico() {
     let mut h = cena([411.0, 914.0], "presets");
     let t0 = topo(&h);
-    // Arremesso pra cima: 90dp rápidos (perto da metade pela posição)
-    // expandem pela velocidade.
+    // Arremesso pra cima (v21): 90dp rápidos param nos 90dp — a
+    // velocidade não manda mais a folha pra trava nenhuma.
     let barra = rect(&h, "sheet:handle");
     let de = egui::pos2(barra.left() + 64.0, barra.center().y);
     pressionar(&mut h, de);
@@ -179,10 +178,10 @@ fn folha_v19_arremesso_diagonal_e_lote_unico() {
     soltar(&mut h, de + egui::vec2(42.0, -90.0));
     pousar(&mut h);
     let t_expandida = topo(&h);
-    assert!(t_expandida < t0 - 150.0, "arremesso pra cima não expandiu: {t0} -> {t_expandida}");
+    assert!((t_expandida - (t0 - 90.0)).abs() <= 1.5, "arremesso não parou onde soltou: {t0} -> {t_expandida}");
 
     // Lote único pra baixo (press+moves+release num frame, aparelho
-    // lento): 170dp diagonais recolhem pra metade.
+    // lento): 170dp diagonais param 80dp abaixo da metade.
     let barra = rect(&h, "sheet:handle");
     let de = egui::pos2(barra.center().x, barra.top() + 10.0);
     h.events.push(toque(egui::TouchPhase::Start, de));
@@ -199,10 +198,9 @@ fn folha_v19_arremesso_diagonal_e_lote_unico() {
     h.events.push(egui::Event::PointerGone);
     h.step();
     pousar(&mut h);
-    assert!(topo(&h) > t_expandida + 80.0, "lote único pra baixo não recolheu: {t_expandida} -> {}", topo(&h));
-    assert!((topo(&h) - t0).abs() <= 1.5, "lote único tinha que pousar na metade: {t0} -> {}", topo(&h));
+    assert!((topo(&h) - (t0 + 80.0)).abs() <= 1.5, "lote único não parou onde soltou: {t0} -> {}", topo(&h));
 
-    // Lote único curto (20dp): não é arremesso, fica onde estava.
+    // Lote único curto (20dp pra cima): anda os 20dp e fica lá.
     let barra = rect(&h, "sheet:handle");
     let de = egui::pos2(barra.left() + 64.0, barra.center().y);
     h.events.push(toque(egui::TouchPhase::Start, de));
@@ -216,33 +214,24 @@ fn folha_v19_arremesso_diagonal_e_lote_unico() {
     h.events.push(egui::Event::PointerGone);
     h.step();
     pousar(&mut h);
-    assert!((topo(&h) - t0).abs() <= 1.5, "lote curto mexeu a folha: {t0} -> {}", topo(&h));
+    assert!((topo(&h) - (t0 + 60.0)).abs() <= 1.5, "lote curto não ficou onde soltou: {t0} -> {}", topo(&h));
 }
 
 #[test]
-fn folha_v19_toque_na_alca_anima_e_ocioso_sem_repaint() {
+fn folha_v19_toque_na_alca_nao_mexe_e_ocioso_sem_repaint() {
     let mut h = cena([411.0, 914.0], "editor");
     let t0 = topo(&h);
     // v20: sem botão — a barra inteira é a alça (48dp, largura toda).
     assert!(h.app.widgets.iter().all(|(id, _)| id != "sheet:expand"), "sheet:expand voltou");
     let barra = rect(&h, "sheet:handle");
     assert!(barra.height() >= 48.0 && barra.width() > 380.0, "barra não é a faixa inteira: {barra:?}");
-    // Toque curto na alça (canto direito, onde morava o botão) anima:
-    // no frame de soltar a folha ainda não chegou (antes teleportava),
-    // depois pousa expandida.
-    let toque_pos = egui::pos2(barra.right() - 60.0, barra.center().y);
-    pressionar(&mut h, toque_pos);
-    soltar(&mut h, toque_pos);
-    assert!(topo(&h) > t0 - 120.0, "toque teleportou a folha: {t0} -> {}", topo(&h));
-    pousar(&mut h);
-    assert!(topo(&h) < t0 - 150.0, "toque na alça não expandiu: {t0} -> {}", topo(&h));
-    // Outro toque volta pra metade do editor.
-    let barra = rect(&h, "sheet:handle");
+    // Toque curto na alça (canto direito, onde morava o botão) não
+    // faz nada (v21): sem alternar, sem animar — só arrastar.
     let toque_pos = egui::pos2(barra.right() - 60.0, barra.center().y);
     pressionar(&mut h, toque_pos);
     soltar(&mut h, toque_pos);
     pousar(&mut h);
-    assert!((topo(&h) - t0).abs() <= 1.5, "toque na alça não voltou: {t0} -> {}", topo(&h));
+    assert!((topo(&h) - t0).abs() <= 1.5, "toque na alça mexeu a folha: {t0} -> {}", topo(&h));
 
     // Ocioso: nenhum frame pede repaint imediato (redraw 60x/s parado
     // era o "não tá liso" — bateria e GPU fraca sofrendo à toa).

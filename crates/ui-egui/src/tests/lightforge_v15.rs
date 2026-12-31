@@ -189,26 +189,17 @@ fn folha_v15_arrastar_pra_cima_funciona_sem_botao() {
         barra_recolhida.top()
     );
 
-    // Espera a guarda anti-clique-sintético do arrasto anterior passar.
-    for _ in 0..30 {
-        h.step();
-    }
-    // Toque curto na alça alterna sem arrastar (v20: sem botão,
-    // a barra inteira é a alça).
+    // v21: toque curto na alça NÃO alterna nem anima — só arrastar, e
+    // a folha fica exatamente onde o dedo soltou (sem trava).
     let barra_toque = rect(&h, "sheet:handle");
     tocar(&mut h, egui::pos2(barra_toque.right() - 60.0, barra_toque.center().y));
-    let barra_botao = rect(&h, "sheet:handle");
+    let barra_depois_toque = rect(&h, "sheet:handle");
     assert!(
-        barra_botao.top() < barra_recolhida.top() - 80.0,
-        "toque na alça não expandiu: {} -> {}",
+        (barra_depois_toque.top() - barra_recolhida.top()).abs() <= 1.5,
+        "toque na alça mexeu a folha: {} -> {}",
         barra_recolhida.top(),
-        barra_botao.top()
+        barra_depois_toque.top()
     );
-    // E outro toque volta.
-    let barra_toque = rect(&h, "sheet:handle");
-    tocar(&mut h, egui::pos2(barra_toque.right() - 60.0, barra_toque.center().y));
-    let barra_final = rect(&h, "sheet:handle");
-    assert!(barra_final.top() > barra_botao.top() + 40.0, "toque na alça não recolheu");
 }
 
 #[test]

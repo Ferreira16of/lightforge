@@ -531,7 +531,12 @@ fn import_menu(app: &mut LightcraftApp, ui: &mut egui::Ui) {
 /// hidden sections come back from.
 pub(super) fn sidebar_title(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     let (_, hr) = ui.allocate_space(vec2(ui.available_width(), TITLE_HEIGHT));
-    let library = crate::panels::settings::open_library_name(app);
+    // Celular: sem o detalhe interno ("catalogo") sob Minhas fotos.
+    let library = if crate::mobile_shell::single_panel(ui.ctx()) {
+        None
+    } else {
+        crate::panels::settings::open_library_name(app)
+    };
     let mut row = SideRow::new("sidebarTitle", "folder", crate::i18n::tr("My Photos"))
         .no_icon()
         .strong()

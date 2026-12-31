@@ -275,16 +275,17 @@ fn folha_presets_v16_arrasta_lote_unico_e_diagonal() {
             barra_recolhida.top()
         );
 
-        // Espera a guarda anti-clique-sintético do arrasto anterior passar.
-        for _ in 0..30 {
-            h.step();
-        }
-        // Toque curto na alça continua o caminho sem gesto (v20,
-        // sem botão: a barra inteira arrasta e o toque alterna).
+        // v21: toque curto não alterna — só arrastar, parando onde
+        // soltar, sem trava automática.
         let barra_toque = rect(&h, "sheet:handle");
         assert!(barra_toque.height() >= 48.0, "{nome}: barra da folha abaixo de 48dp: {barra_toque:?}");
         tocar(&mut h, egui::pos2(barra_toque.right() - 60.0, barra_toque.center().y));
-        let barra_botao = rect(&h, "sheet:handle");
-        assert!(barra_botao.top() < barra_recolhida.top() - 80.0, "{nome}: toque na alça não expandiu");
+        let barra_depois_toque = rect(&h, "sheet:handle");
+        assert!(
+            (barra_depois_toque.top() - barra_recolhida.top()).abs() <= 1.5,
+            "{nome}: toque na alça mexeu a folha: {} -> {}",
+            barra_recolhida.top(),
+            barra_depois_toque.top()
+        );
     }
 }

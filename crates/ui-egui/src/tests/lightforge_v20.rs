@@ -3,7 +3,7 @@
 //! tals, só o arrastar e pronto".
 //!
 //! Sem botão Expandir/Recolher: a barra inteira é a alça. E durante o
-//! arrasto/snap o conteúdo da folha NÃO é redesenhado (congelado atrás
+//! arrasto o conteúdo da folha NÃO é redesenhado (congelado atrás
 //! de um fundo simples): antes cada frame do gesto relayoutava o
 //! painel inteiro (linhas de preset/slider/grade + textos) disputando
 //! a CPU fraca com o próprio dedo — frame longo, moves coalescidos,
@@ -158,17 +158,17 @@ fn folha_v20_sem_botao_so_arrastar() {
     soltar(&mut h, de + egui::vec2(-22.0, -210.0));
     pousar(&mut h);
     gravar_print(&h, "presets-411x914-expandida");
-    assert!(topo(&h) < t0 - 150.0, "não expandiu só arrastando: {t0} -> {}", topo(&h));
+    // v21: fica exatamente nos 210dp onde soltou, sem trava.
+    assert!((topo(&h) - (t0 - 210.0)).abs() <= 1.5, "não ficou onde soltou: {t0} -> {}", topo(&h));
     sem_botao(&h, "presets expandida");
 
-    // Toque curto na alça continua alternando (sem botão, o toque na
-    // barra é o caminho de um toque só) — e pousa animado.
+    // Toque curto na alça não alterna mais (v21): só arrastar.
     let barra = rect(&h, "sheet:handle");
     let toque_pos = egui::pos2(barra.center().x, barra.center().y);
     pressionar(&mut h, toque_pos);
     soltar(&mut h, toque_pos);
     pousar(&mut h);
-    assert!((topo(&h) - t0).abs() <= 1.5, "toque na alça não recolheu pra metade: {t0} -> {}", topo(&h));
+    assert!((topo(&h) - (t0 - 210.0)).abs() <= 1.5, "toque na alça mexeu a folha: {t0} -> {}", topo(&h));
     sem_botao(&h, "presets depois do toque");
 }
 
@@ -180,7 +180,7 @@ fn folha_v20_arrasto_impreciso_lento_rapido_e_lote() {
 
     // Lento e diagonal (2dp/frame, deriva lateral maior que o
     // vertical no começo): segue 1:1 e, soltando devagar a 60dp,
-    // volta pra metade.
+    // FICA nos 60dp (v21, sem snap de volta).
     let barra = rect(&h, "sheet:handle");
     let de = egui::pos2(barra.left() + 50.0, barra.top() + 12.0);
     pressionar(&mut h, de);
@@ -193,9 +193,9 @@ fn folha_v20_arrasto_impreciso_lento_rapido_e_lote() {
     }
     soltar(&mut h, de + egui::vec2(90.0, -60.0));
     pousar(&mut h);
-    assert!((topo(&h) - t0).abs() <= 1.5, "soltar devagar não voltou pra metade: {t0} -> {}", topo(&h));
+    assert!((topo(&h) - (t0 - 60.0)).abs() <= 1.5, "soltar devagar não ficou onde soltou: {t0} -> {}", topo(&h));
 
-    // Rápido (arremesso): 90dp em 3 frames expandem pela velocidade.
+    // Rápido (arremesso): 90dp em 3 frames param nos 90dp (v21).
     let barra = rect(&h, "sheet:handle");
     let de = egui::pos2(barra.center().x + 80.0, barra.center().y);
     pressionar(&mut h, de);
@@ -205,10 +205,10 @@ fn folha_v20_arrasto_impreciso_lento_rapido_e_lote() {
     soltar(&mut h, de + egui::vec2(-48.0, -90.0));
     pousar(&mut h);
     let t_expandida = topo(&h);
-    assert!(t_expandida < t0 - 120.0, "arremesso não expandiu: {t0} -> {t_expandida}");
+    assert!((t_expandida - (t0 - 150.0)).abs() <= 1.5, "arremesso não parou onde soltou: {t0} -> {t_expandida}");
 
     // Lote único (press+moves+release num frame só, aparelho lento)
-    // pra baixo: recolhe pra metade.
+    // pra baixo 170dp: para 20dp abaixo da metade inicial.
     let barra = rect(&h, "sheet:handle");
     let de = egui::pos2(barra.right() - 60.0, barra.top() + 10.0);
     h.events.push(toque(egui::TouchPhase::Start, de));
@@ -225,7 +225,7 @@ fn folha_v20_arrasto_impreciso_lento_rapido_e_lote() {
     h.events.push(egui::Event::PointerGone);
     h.step();
     pousar(&mut h);
-    assert!((topo(&h) - t0).abs() <= 1.5, "lote único não pousou na metade: {t0} -> {}", topo(&h));
+    assert!((topo(&h) - (t0 + 20.0)).abs() <= 1.5, "lote único não parou onde soltou: {t0} -> {}", topo(&h));
     sem_botao(&h, "editor fim");
 }
 

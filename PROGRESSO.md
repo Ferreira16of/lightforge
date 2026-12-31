@@ -546,3 +546,50 @@ Código: `lightcraft/` (clone raso, commit `d7516bd`).
   cima no papel. Release GitHub v0.24.0-lightforge.20 com APK asset
   e link direto. NÃO provado no Galaxy A32 nem em lab nesta rodada
   — aprovação é do Anthony no aparelho dele; segue 8/10.
+- v21 (2026-12-31, versionCode 21, 0.24.0-lightforge.21): Anthony
+  09:31 no A32: "arruma o arrastaaaaaar, eu tento arrastar mas ele
+  nao para... Ele nao para, só tem a trava automática"; 09:33
+  biblioteca sem como excluir/fazer qualquer coisa, topo feio,
+  pastas com caminho interno; 09:44 aprovou TUDO da lista 30+30+15.
+  Causa do "não para": snap das v19/v20 — ao soltar, a folha
+  animava sozinha pra espiada/metade/expandida por posição e
+  velocidade, e toque curto alternava. Correção: arrasto livre 1:1
+  parando EXATAMENTE onde soltar, sem snap/trava/animação
+  pós-soltar, toque curto não alterna, só limites mínimo/máximo;
+  altura soltada fica guardada; sem botão Expandir em nenhuma tela
+  (veto mantido, idem Modo Guiado e avaliar/estrelas). Biblioteca
+  funcional no celular: barra de ações nomeadas Selecionar/
+  Compartilhar/Excluir (pílulas 48dp), modo selecionar várias
+  tocando ou por toque longo (marca ✓/círculo vazio, Cancelar/
+  Todas, contagem nos botões), excluir sempre com confirmação
+  (vai pra Excluídos, restaurável; Restaurar quando a seleção é
+  de Excluídos), compartilhar abre já na aba Compartilhar, menu
+  ganhou Selecionar fotos e Excluir foto. Topo refeito: Menu/
+  Pesquisar/Filtros em pílulas da mesma altura, hambúrguer
+  desenhado, sem caixas quadradas. Pastas humanas: sem árvore
+  Este computador/data/user/0/br.ferreira.lightforge/.../originais,
+  sem Local/Palavras-chave/"catalogo" no celular, título "Minhas
+  fotos", sem nome hash nem selo JPEG sobre a miniatura, nome
+  humano "Foto" no topo do editor. Lista 75 reconstruída e gravada
+  em docs/lightforge-v21-lista-75.md: 71/75 feitos; não feitos
+  A27 lixeira automática 30 dias, A28 share múltiplo nativo, A29
+  arrastar foto pra álbum, A30 busca por rosto/objeto com IA —
+  motivos no arquivo. Testes novos lightforge_v21.rs (folha solta
+  em altura intermediária e fica, lote único/cancelamento/limites,
+  biblioteca ações/selecionar/compartilhar/excluir, toque longo,
+  pastas humanas, matriz de prints) + v15/v16/v19/v20 atualizados
+  pro comportamento novo: NÃO rodaram nesta rodada — compilar o
+  binário de testes do ui-egui foi OOM-killed repetidas vezes na
+  VM compartilhada (rustc passa de 4 GB; tentado codegen-units
+  16/2/1, incremental off, testes podados só Lightforge); o
+  frontend compilou sem erro até o codegen e o .so android
+  compilou inteiro. Prints v21 NÃO gerados/conferidos pelo mesmo
+  motivo. .so android 50.062.752 bytes. APK lightforge-v21.apk:
+  25.365.259 bytes, SHA256
+  f114070dac6bf8d3bcae9eff9a1e3026238e65004cd5a9ae60796f336a25ec82,
+  applicationId br.ferreira.lightforge, versionCode 21 > 20, mesma
+  chave da v20 (cert 7381a2dc...c195 conferido nos dois arquivos),
+  assinatura v2/v3, zipalign -P 16 OK, ponte JNI OK — atualiza por
+  cima no papel. Release GitHub v0.24.0-lightforge.21 com APK asset
+  e link direto. NÃO provado no Galaxy A32 nem em lab nesta rodada
+  — aprovação é do Anthony no aparelho dele; segue 8/10.

@@ -260,7 +260,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     app.image_rect = Some(img_rect);
     let after_pane = if split { main_area } else { canvas };
     app.after_pane = Some(after_pane);
-    // v20: folha inferior arrastando/encaixando, a foto é só a textura
+    // v20: folha inferior arrastando, a foto é só a textura
     // encaixada no retângulo de sempre — sem planejar render, pedir
     // hover/stand-in/vizinhos nem desenhar overlays a cada frame do
     // gesto. Medido: o frame do arrasto custava mais que o parado

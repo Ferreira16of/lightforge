@@ -97,6 +97,7 @@ mod lightforge_v17;
 mod lightforge_v18;
 mod lightforge_v19;
 mod lightforge_v20;
+mod lightforge_v21;
 mod lightroom_destination;
 mod lights_out;
 mod loading_cell;
