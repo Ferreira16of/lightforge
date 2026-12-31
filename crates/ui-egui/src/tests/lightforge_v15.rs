@@ -5,7 +5,7 @@
 //!
 //! Cada teste aqui arrasta/toca com dedo impreciso (diagonal, fora do
 //! centro) e confere o ESTADO mudar — não só o desenho existir:
-//! folha sobe no arrasto e no botão Expandir, alça do recorte move o
+//! folha sobe no arrasto (sem botão desde a v20), alça do recorte move o
 //! retângulo, estrela/flag mudam a foto, Cancelar desfaz o recorte.
 //! Com `LIGHTFORGE_PRINTS_DIR`, grava os prints de conferência visual.
 
@@ -135,7 +135,7 @@ fn biblioteca_v15_poucos_botoes_com_nome_e_grade_grande() {
         let h = cena(size, "grade");
         gravar_print(&h, nome);
         // Botões nomeados, alvo de dedo.
-        for id in ["dock:import", "dock:camera", "sheet:handle", "sheet:expand"] {
+        for id in ["dock:import", "dock:camera", "sheet:handle"] {
             let r = rect(&h, id);
             assert!(r.height() >= 48.0, "{nome}: {id} abaixo de 48dp: {r:?}");
             assert!(r.left() >= -0.5 && r.right() <= size[0] + 0.5, "{nome}: {id} cortado: {r:?}");
@@ -146,7 +146,7 @@ fn biblioteca_v15_poucos_botoes_com_nome_e_grade_grande() {
             assert!(!tem(&h, id), "{nome}: {id} ainda na biblioteca");
         }
         let textos = h.painted_text().join("\n");
-        for esperado in ["Menu", "Filtros", "Importar fotos", "Biblioteca", "Expandir"] {
+        for esperado in ["Menu", "Filtros", "Importar fotos", "Biblioteca", "Arraste"] {
             assert!(textos.contains(esperado), "{nome}: falta {esperado:?} em:\n{textos}");
         }
         assert!(!textos.lines().any(|l| l.trim() == "…" || l.trim() == "..."), "{nome}: menu mudo … em:\n{textos}");
@@ -157,7 +157,7 @@ fn biblioteca_v15_poucos_botoes_com_nome_e_grade_grande() {
 }
 
 #[test]
-fn folha_v15_arrastar_pra_cima_funciona_e_botao_expandir_tambem() {
+fn folha_v15_arrastar_pra_cima_funciona_sem_botao() {
     let mut h = cena([411.0, 914.0], "editor");
     gravar_print(&h, "editor-411x914");
     let barra = rect(&h, "sheet:handle");
@@ -173,8 +173,10 @@ fn folha_v15_arrastar_pra_cima_funciona_e_botao_expandir_tambem() {
         "arrastar pra cima não expandiu a folha: topo {topo_antes} -> {}",
         barra_expandida.top()
     );
+    // v20: sem botão Expandir/Recolher — só arrastar.
     let textos = h.painted_text().join("\n");
-    assert!(textos.contains("Recolher"), "expandida mostra Recolher:\n{textos}");
+    assert!(!textos.contains("Expandir") && !textos.contains("Recolher"), "botão da folha voltou:\n{textos}");
+    assert!(!tem(&h, "sheet:expand"), "sheet:expand voltou");
 
     // Arrastar pra baixo recolhe de volta.
     arrastar(&mut h, egui::pos2(barra_expandida.left() + 70.0, barra_expandida.center().y), egui::vec2(-28.0, 170.0));
@@ -187,22 +189,26 @@ fn folha_v15_arrastar_pra_cima_funciona_e_botao_expandir_tambem() {
         barra_recolhida.top()
     );
 
-    // Botão nomeado: toque em Expandir expande sem gesto nenhum.
-    let botao_expandir = rect(&h, "sheet:expand");
-    assert!(botao_expandir.height() >= 40.0, "botão Expandir pequeno: {botao_expandir:?}");
-    tocar(&mut h, botao_expandir.center());
+    // Espera a guarda anti-clique-sintético do arrasto anterior passar.
+    for _ in 0..30 {
+        h.step();
+    }
+    // Toque curto na alça alterna sem arrastar (v20: sem botão,
+    // a barra inteira é a alça).
+    let barra_toque = rect(&h, "sheet:handle");
+    tocar(&mut h, egui::pos2(barra_toque.right() - 60.0, barra_toque.center().y));
     let barra_botao = rect(&h, "sheet:handle");
     assert!(
         barra_botao.top() < barra_recolhida.top() - 80.0,
-        "botão Expandir não expandiu: {} -> {}",
+        "toque na alça não expandiu: {} -> {}",
         barra_recolhida.top(),
         barra_botao.top()
     );
-    // E Recolher volta.
-    let botao_recolher = rect(&h, "sheet:expand");
-    tocar(&mut h, botao_recolher.center());
+    // E outro toque volta.
+    let barra_toque = rect(&h, "sheet:handle");
+    tocar(&mut h, egui::pos2(barra_toque.right() - 60.0, barra_toque.center().y));
     let barra_final = rect(&h, "sheet:handle");
-    assert!(barra_final.top() > barra_botao.top() + 40.0, "botão Recolher não recolheu");
+    assert!(barra_final.top() > barra_botao.top() + 40.0, "toque na alça não recolheu");
 }
 
 #[test]

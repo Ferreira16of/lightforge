@@ -5,7 +5,8 @@
 //! 28dp de dedo — entre passos ela não se mexia e no passo pulava
 //! ~200dp sem animação. Agora a altura segue o dedo 1:1 no mesmo
 //! frame e encaixa animada ao soltar (posição + velocidade), o botão
-//! Expandir/Recolher é alvo próprio de 144×48dp e também anima, e
+//! toque na alça alterna animado (botão Expandir/Recolher saiu na
+//! v20: só arrastar), e
 //! ocioso ninguém pede repaint imediato.
 //! Com `LIGHTFORGE_PRINTS_DIR`, grava os prints de conferência.
 
@@ -159,7 +160,8 @@ fn folha_v19_segue_dedo_1_para_1_e_snap_lento() {
     pousar(&mut h);
     gravar_print(&h, "presets-411x914-expandida");
     assert!(topo(&h) < t0 - 150.0, "snap lento perto da expandida não expandiu: {t0} -> {}", topo(&h));
-    assert!(h.painted_text().join("\n").contains("Recolher"), "expandida mostra Recolher");
+    let textos = h.painted_text().join("\n");
+    assert!(!textos.contains("Expandir") && !textos.contains("Recolher"), "botão da folha voltou (v20)");
 }
 
 #[test]
@@ -218,25 +220,29 @@ fn folha_v19_arremesso_diagonal_e_lote_unico() {
 }
 
 #[test]
-fn folha_v19_botao_grande_anima_e_ocioso_sem_repaint() {
+fn folha_v19_toque_na_alca_anima_e_ocioso_sem_repaint() {
     let mut h = cena([411.0, 914.0], "editor");
     let t0 = topo(&h);
-    let botao_rect = rect(&h, "sheet:expand");
-    assert!(botao_rect.height() >= 48.0, "botão Expandir abaixo de 48dp: {botao_rect:?}");
-    assert!(botao_rect.width() >= 120.0, "botão Expandir estreito demais pro dedo: {botao_rect:?}");
-    // Toque no botão anima: no frame de soltar a folha ainda não
-    // chegou (antes teleportava), depois pousa expandida.
-    pressionar(&mut h, botao_rect.center());
-    soltar(&mut h, botao_rect.center());
-    assert!(topo(&h) > t0 - 120.0, "botão teleportou a folha: {t0} -> {}", topo(&h));
+    // v20: sem botão — a barra inteira é a alça (48dp, largura toda).
+    assert!(h.app.widgets.iter().all(|(id, _)| id != "sheet:expand"), "sheet:expand voltou");
+    let barra = rect(&h, "sheet:handle");
+    assert!(barra.height() >= 48.0 && barra.width() > 380.0, "barra não é a faixa inteira: {barra:?}");
+    // Toque curto na alça (canto direito, onde morava o botão) anima:
+    // no frame de soltar a folha ainda não chegou (antes teleportava),
+    // depois pousa expandida.
+    let toque_pos = egui::pos2(barra.right() - 60.0, barra.center().y);
+    pressionar(&mut h, toque_pos);
+    soltar(&mut h, toque_pos);
+    assert!(topo(&h) > t0 - 120.0, "toque teleportou a folha: {t0} -> {}", topo(&h));
     pousar(&mut h);
-    assert!(topo(&h) < t0 - 150.0, "botão Expandir não expandiu: {t0} -> {}", topo(&h));
-    // Recolher volta pra metade do editor.
-    let botao_rect = rect(&h, "sheet:expand");
-    pressionar(&mut h, botao_rect.center());
-    soltar(&mut h, botao_rect.center());
+    assert!(topo(&h) < t0 - 150.0, "toque na alça não expandiu: {t0} -> {}", topo(&h));
+    // Outro toque volta pra metade do editor.
+    let barra = rect(&h, "sheet:handle");
+    let toque_pos = egui::pos2(barra.right() - 60.0, barra.center().y);
+    pressionar(&mut h, toque_pos);
+    soltar(&mut h, toque_pos);
     pousar(&mut h);
-    assert!((topo(&h) - t0).abs() <= 1.5, "botão Recolher não voltou: {t0} -> {}", topo(&h));
+    assert!((topo(&h) - t0).abs() <= 1.5, "toque na alça não voltou: {t0} -> {}", topo(&h));
 
     // Ocioso: nenhum frame pede repaint imediato (redraw 60x/s parado
     // era o "não tá liso" — bateria e GPU fraca sofrendo à toa).
@@ -262,15 +268,13 @@ fn folha_v19_prints_matriz() {
     ] {
         let h = cena(size, tela);
         gravar_print(&h, nome);
-        // Onde há folha inferior, barra e botão dentro da tela e com
-        // alvo de dedo; paisagem usa painel lateral (sem folha).
+        // Onde há folha inferior, barra dentro da tela com alvo de
+        // dedo e sem botão (v20); paisagem usa painel lateral.
         if let Some((_, barra)) = h.app.widgets.iter().rev().find(|(id, _)| id == "sheet:handle") {
             assert!(barra.height() >= 48.0, "{nome}: barra abaixo de 48dp: {barra:?}");
             assert!(barra.left() >= -0.5 && barra.right() <= size[0] + 0.5, "{nome}: barra cortada: {barra:?}");
             assert!(barra.bottom() <= size[1] + 0.5, "{nome}: barra fora da tela: {barra:?}");
-            let botao_rect = rect(&h, "sheet:expand");
-            assert!(botao_rect.height() >= 48.0 && botao_rect.width() >= 120.0, "{nome}: botão pequeno: {botao_rect:?}");
-            assert!(botao_rect.right() <= size[0] + 0.5, "{nome}: botão cortado: {botao_rect:?}");
+            assert!(h.app.widgets.iter().all(|(id, _)| id != "sheet:expand"), "{nome}: sheet:expand voltou");
         }
     }
 }

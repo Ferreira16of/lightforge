@@ -504,3 +504,45 @@ Código: `lightcraft/` (clone raso, commit `d7516bd`).
   cima no papel. Release GitHub v0.24.0-lightforge.19 com APK asset e
   link direto. NÃO provado no Galaxy A32 nem em lab nesta rodada —
   aprovação é do Anthony no aparelho dele; segue 8/10.
+- v20 (2026-12-30, versionCode 20, 0.24.0-lightforge.20): Anthony
+  21:03: "O arrastar ainda ta horrivel, mt travado, e tira esse botao
+  de expandir e tals, só o arrastar e pronto". Botão
+  Expandir/Recolher REMOVIDO da UI (registro sheet:expand fora);
+  barra fica título + pílula central 72x8dp + "Arraste", barra
+  inteira é alça (inclusive o canto onde ficava o botão); toque
+  curto na alça continua alternando animado (guarda anti-clique
+  sintético 0,4s->0,2s). Causa do travamento medida no harness
+  headless (411x914, mediana de step() + shapes/textos por frame):
+  na v19 o frame de arrasto era MAIS caro que o parado nas 3 cenas
+  (presets shapes 289>270, editor 267>249, grade 353>331) — cada
+  frame de movimento relayoutava o painel inteiro da folha (linhas
+  de preset/slider/grade + textos; expandir revelava ainda mais
+  linhas) e o canvas; em CPU fraca o frame estoura o orçamento, os
+  moves do toque coalescem e a folha anda aos pulos mesmo seguindo
+  o dedo 1:1. Correção: durante arrasto/snap o conteúdo pesado
+  congela — painel da folha não roda show() (chrome + linhas
+  esqueleto no lugar; estado de rolagem vive no ctx e sobrevive),
+  canvas de foto desenha só a textura já pronta encaixada (sem
+  plano de render/hover/overlays; SizeHold estendido; fora do
+  caminho barato: tela cheia, recorte, antes/depois, máscara/
+  remover/olhos vermelhos, interação ativa) e grade da biblioteca
+  vira células esqueleto; topo/nav seguem vivos. Depois: frame de
+  arrasto mais barato que o parado nas 3 cenas (presets shapes
+  93<154 textos 11<27; editor 91<173, 11<28; grade 120<409,
+  15<123; tempo mediano do arrasto <= parado na mesma rodada).
+  Testes folha_ 10/10 (v20: sem botão nos textos/ids, arrasto pelo
+  canto do ex-botão 1:1, toque alterna, impreciso/diagonal lento
+  1:1, arremesso rápido, lote único, medição de frame, matriz de
+  prints; regressão v15/v16/v19 atualizada pra sem-botão; suíte
+  completa não rodada). Prints prints-v20/ conferidos visualmente:
+  presets 411x914 recolhida/meio-arrasto (esqueleto)/expandida,
+  editor 411x914, 914x411, tablet retrato 800x1280 e paisagem
+  1280x800, grade 411x914 — sem botão, nada cortado. .so android
+  50.056.144 bytes. APK lightforge-v20.apk: 25.361.163 bytes,
+  SHA256 a293d33ee0945640e8ebb931500d7424cf5222443c67275d46f26aa8423aab1a,
+  applicationId br.ferreira.lightforge, versionCode 20 > 19, mesma
+  chave da v19 (cert 7381a2dc...c195 conferido nos dois arquivos),
+  assinatura v2/v3, zipalign -P 16 OK, ponte JNI OK — atualiza por
+  cima no papel. Release GitHub v0.24.0-lightforge.20 com APK asset
+  e link direto. NÃO provado no Galaxy A32 nem em lab nesta rodada
+  — aprovação é do Anthony no aparelho dele; segue 8/10.

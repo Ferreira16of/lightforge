@@ -260,6 +260,38 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     app.image_rect = Some(img_rect);
     let after_pane = if split { main_area } else { canvas };
     app.after_pane = Some(after_pane);
+    // v20: folha inferior arrastando/encaixando, a foto é só a textura
+    // encaixada no retângulo de sempre — sem planejar render, pedir
+    // hover/stand-in/vizinhos nem desenhar overlays a cada frame do
+    // gesto. Medido: o frame do arrasto custava mais que o parado
+    // (painel + canvas inteiros relayoutados por move) e num aparelho
+    // fraco os moves coalescem e a folha anda em pulos. O render fica
+    // segurado (SizeHold estendido) e o caminho completo volta no
+    // frame em que a folha pousa. Recortar/máscara/remover/olhos,
+    // antes/depois e tela cheia ficam no caminho completo: lá o
+    // overlay É o conteúdo e a folha nem está na frente.
+    if crate::docking::sheet_moving(ui.ctx())
+        && !fullscreen
+        && !crop_tool
+        && !split
+        && !split_view
+        && app.ui.before_after == BeforeAfter::Off
+        && !matches!(right, RightPanel::Masking | RightPanel::Remove | RightPanel::RedEye)
+        && app.session.interaction.is_none()
+    {
+        let now = ui.input(|i| i.time);
+        app.size_hold.extend(now);
+        if let Some((tex, _)) = slot_texture(app, id, Slot::Main) {
+            let image_rect = snap_fit_rect(fit_texture_rect(img_rect, tex.size), tex.size, ppp);
+            ui.painter_at(canvas).image(
+                tex.id(),
+                image_rect,
+                Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                Color32::WHITE,
+            );
+        }
+        return;
+    }
     // request renders: the loupe at display resolution (drafts during drags)
     let interacting = app.session.interaction.is_some();
     let overlay = view_overlay(app, &d);

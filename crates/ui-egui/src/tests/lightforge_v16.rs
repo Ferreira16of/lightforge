@@ -247,7 +247,8 @@ fn folha_presets_v16_arrasta_lote_unico_e_diagonal() {
         assert!(barra.height() >= 48.0, "{nome}: barra da folha abaixo de 48dp: {barra:?}");
         let textos = h.painted_text().join("\n");
         assert!(textos.contains("Predefinições"), "{nome}: folha não diz Predefinições em:\n{textos}");
-        assert!(textos.contains("Expandir"), "{nome}: botão Expandir nomeado sumiu em:\n{textos}");
+        // v20: sem botão Expandir/Recolher — só arrastar.
+        assert!(!textos.contains("Expandir") && !textos.contains("Recolher"), "{nome}: botão da folha voltou em:\n{textos}");
         assert!(textos.contains("Arraste"), "{nome}: barrinha continua muda (sem dizer que arrasta) em:\n{textos}");
         let topo_antes = barra.top();
 
@@ -262,7 +263,7 @@ fn folha_presets_v16_arrasta_lote_unico_e_diagonal() {
             barra_expandida.top()
         );
         let textos = h.painted_text().join("\n");
-        assert!(textos.contains("Recolher"), "{nome}: expandida mostra Recolher:\n{textos}");
+        assert!(!textos.contains("Recolher"), "{nome}: Recolher voltou:\n{textos}");
 
         // Diagonal frame a frame pra baixo recolhe.
         arrastar(&mut h, egui::pos2(barra_expandida.left() + 64.0, barra_expandida.center().y), egui::vec2(-30.0, 180.0));
@@ -274,11 +275,16 @@ fn folha_presets_v16_arrasta_lote_unico_e_diagonal() {
             barra_recolhida.top()
         );
 
-        // Botão nomeado continua o caminho sem gesto.
-        let botao = rect(&h, "sheet:expand");
-        assert!(botao.height() >= 48.0, "{nome}: botão Expandir abaixo de 48dp: {botao:?}");
-        tocar(&mut h, botao.center());
+        // Espera a guarda anti-clique-sintético do arrasto anterior passar.
+        for _ in 0..30 {
+            h.step();
+        }
+        // Toque curto na alça continua o caminho sem gesto (v20,
+        // sem botão: a barra inteira arrasta e o toque alterna).
+        let barra_toque = rect(&h, "sheet:handle");
+        assert!(barra_toque.height() >= 48.0, "{nome}: barra da folha abaixo de 48dp: {barra_toque:?}");
+        tocar(&mut h, egui::pos2(barra_toque.right() - 60.0, barra_toque.center().y));
         let barra_botao = rect(&h, "sheet:handle");
-        assert!(barra_botao.top() < barra_recolhida.top() - 80.0, "{nome}: botão Expandir não expandiu");
+        assert!(barra_botao.top() < barra_recolhida.top() - 80.0, "{nome}: toque na alça não expandiu");
     }
 }
